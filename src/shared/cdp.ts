@@ -37,12 +37,18 @@ function bareHost(url: string): string {
   }
 }
 
-/** The tab showing the configured site; falls back to the first http(s) tab. */
+/** True for CMS tabs (interactcp.com), which only the cms tool may use. */
+export function isCmsPage(page: PageTarget): boolean {
+  const host = bareHost(page.url);
+  return host === "interactcp.com" || host.endsWith(".interactcp.com");
+}
+
+/** The tab showing the configured site; falls back to the first http(s) tab that isn't the CMS. */
 export function pickSitePage(pages: PageTarget[], siteUrl: string): PageTarget | undefined {
   const host = bareHost(siteUrl);
   return (
     (host ? pages.find((p) => bareHost(p.url) === host) : undefined) ??
-    pages.find((p) => /^https?:/.test(p.url))
+    pages.find((p) => /^https?:/.test(p.url) && !isCmsPage(p))
   );
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { Cdp } from "./cdp.ts";
+import { Cdp } from "../../shared/cdp.ts";
 import { loadConfig } from "./config.ts";
 import { readSources } from "./sources.ts";
 import { defaultState, readState, writeState } from "./state.ts";

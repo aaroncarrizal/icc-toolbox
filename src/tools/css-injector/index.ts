@@ -3,7 +3,7 @@
 import { Command } from "commander";
 import { resolve } from "node:path";
 import fg from "fast-glob";
-import { Cdp, pickSitePage, wsUrlFor } from "./cdp.ts";
+import { Cdp, pickSitePage, wsUrlFor } from "../../shared/cdp.ts";
 import { launchChrome, getOrCreatePage } from "./chrome.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { readSources } from "./sources.ts";

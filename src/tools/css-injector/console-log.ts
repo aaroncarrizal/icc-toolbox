@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import type { Cdp } from "./cdp.ts";
+import type { Cdp } from "../../shared/cdp.ts";
 
 export const CONSOLE_LOG_FILE = resolve("debug/console.jsonl");
 const MAX_ENTRIES = 200;

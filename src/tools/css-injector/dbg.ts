@@ -2,7 +2,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, dirname, sep } from "node:path";
-import { Cdp } from "./cdp.ts";
+import { Cdp } from "../../shared/cdp.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { readState, writeState, bumpState } from "./state.ts";
 import { CONSOLE_LOG_FILE } from "./console-log.ts";
