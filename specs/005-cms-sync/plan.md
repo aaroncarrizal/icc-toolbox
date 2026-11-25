@@ -87,7 +87,7 @@ src/
     └── cms/
         ├── index.ts          # commander: whoami / tree / pull [page] / diff / push [page] / restore / css / head
         ├── session.ts        # find or open the CMS tab; Cdp connect; iframe fetch helper; identity read and recheck
-        ├── api.ts            # GetNodes / GetById (strip )]}'), field get, save (replay, or editor fallback)
+        ├── api.ts            # GetNodes / GetById (strip )]}'), field get, save (PostSave replay, research §3)
         ├── map.ts            # .cms-map.json read/write; FieldTarget path rules; normalize + SHA-256; SyncState
         ├── lint.ts           # ImageRotator assetId check; block-inside-<a> check
         ├── verify.ts         # re-read + macro count; render check (homepage, /contact-us, page); public CSS check

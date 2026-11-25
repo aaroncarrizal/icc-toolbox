@@ -33,27 +33,53 @@ Field aliases observed:
 
 The domain node's aliases are unknown, see §4.
 
-## 3. Writing content (spike)
+## 3. Writing content (spike done 2026-11-25)
 
-Calling Angular's `contentResource.getById` from outside Angular returned `status 0`, and a raw `treeResource` promise never resolved without a digest **(observed)**. The editor flow does work **(observed)**: hash to `#/content/content/edit/<id>`, wait for one attached and initialized TinyMCE editor whose id starts with `<alias>_`, `setContent`, `save()`, click the visible **Save and publish** button.
+**Decision: replay.** The T002 spike captured one **Save and publish** on `social-icons` (529198, Kehoe RV, content unchanged) with CDP `Network` on the CMS tab. The request is plain and replayable from the iframe with `fetch` **(observed)**:
 
-**Decision:** T001 records one manual **Save and publish** with the CDP `Network` domain on the CMS tab (`Network.requestWillBeSent` plus the response).
-- **Primary:** if it's a replayable request (expected: `POST /rebraco/Content/PostSave`, multipart with a `contentItem` JSON part, `action=publish`, header `X-UMB-XSRF-TOKEN` from the `UMB-XSRF-TOKEN` cookie), the tool replays it from the iframe with the item it just read, changing only the target property.
-- **Fallback:** drive the editor flow above inside **one** `cdp.evaluate` per item, with its own wait loop (≤ 20 s timeout), so there are no agent round-trips.
+- `POST /rebraco/Content/PostSave` → `200 application/json`, body prefixed `)]}',` like every Umbraco JSON response.
+- `Content-Type: multipart/form-data`, one part only: `contentItem`, a JSON string.
+- **No XSRF header was sent** (no `X-UMB-XSRF-TOKEN`), only the browser's session cookies. `credentials: "include"` from the iframe is enough.
+- `contentItem` shape:
+  ```json
+  { "id": 529198, "name": "social-icons", "contentTypeAlias": "Snippet - Standard",
+    "parentId": 529182, "templateAlias": "Snippet", "action": "publish",
+    "properties": [ { "id": 0, "alias": "content", "value": "…" },
+                    { "id": 0, "alias": "conditions", "value": "" },
+                    { "id": 0, "alias": "pageFooterScripts", "value": "" } ] }
+  ```
+  Every editable property is sent (all non-`_umb_` aliases from `GetById`), each with `"id": 0`. `name`, `contentTypeAlias`, `parentId` and `templateAlias` come from `GetById` (`templateAlias` = the `_umb_template` property's value).
+- Response: the full saved item (same shape as `GetById`) with `notifications: [{"header":"Content published","message":"and visible at the website","type":3}]` and `published: true`. `updateDate` is `0001-01-01T00:00:00` in both `GetById` and the response, so **it can't be used for remote-change detection**. Use the content fingerprint (§6).
+- A publish ⇒ check `notifications[].header === "Content published"` (type 3); anything else (or a non-empty `ModelState`) is a failure.
 
-**Rationale:**
-- Replay is fastest (SC-002: < 15 s per item, including verification) and doesn't depend on UI timing.
-- The fallback is already proven, so the feature isn't blocked on the spike.
+**Rules for the replay:**
+- Build `properties` from a fresh `GetById` taken right before the write, and change only the target alias. Never post a property list from the map or from memory.
+- Snippet and page bodies are the `content` alias (`Umbraco.TinyMCEv3`).
 
-**Alternatives considered:** Angular `$http`/`contentResource` through the injector. Rejected: it fails outside a digest, and the hacks are brittle.
+**Fallback (kept, not needed now):** the editor flow inside one `cdp.evaluate` per item. Hash to `#/content/content/edit/<id>`, TinyMCE `setContent` on the editor whose id starts with `<alias>_`, then click the visible **Save and publish** button (`button.umb-button__button.btn-success`, `ng-click="action(model)"`). Calling Angular's `contentResource` from outside fails with `status 0` **(observed)**.
 
-## 4. Dealer CSS and head HTML (spike)
+**Rationale:** replay is fast (SC-002), doesn't depend on UI timing, and was proven end to end with an unchanged-content round trip.
 
-The maintainer confirmed both live on the **domain node** (e.g. `kehoerv.builds.interactrv.com`, id 529126): the CSS on its **CSS** tab, the head HTML on its **Developer** tab.
+## 4. Dealer CSS and head HTML (spike done 2026-11-25)
 
-**Decision:** T001 also reads that node with `GetById` and records the exact aliases. Expected: one CSS alias each for the default and client stylesheets, and a head-HTML alias such as `pageHeadHtml`/`headHtml`. `css push` writes only the default-CSS alias (the client CSS stays out of scope). The public URL `assets.interactcp.com/<dealer>/css/<domainId>_default.css` is derived from the domain id, matching `529126_default.css` **(observed)**.
+Both live on the **Website** node (Kehoe: `kehoerv.builds.interactrv.com`, 529126, `contentTypeAlias: "Website"`, `templateAlias: "irvText"`) **(observed)**:
 
-**Verification (FR-013):** after publishing, fetch the public stylesheet with a cache-busting query and compare it with the pushed content after normalizing whitespace. If it hasn't updated within 30 s, report "published, but the public stylesheet hasn't refreshed yet" and exit 1. That covers the open assumption.
+| Tab | Alias | Editor | Notes |
+|---|---|---|---|
+| Developer | `pageHeadHtml` | `Umbraco.TextboxMultiple` | Stored in the node; `GetById` returns it (2,419 chars on Kehoe). |
+| CSS | `defaultSiteStylesheet` ("Default Site Stylesheet") | `Interact.CodeMirrorEditor`, config `filePath: "default.css"` | **Not stored in the node.** `GetById` returns `""`. |
+| Advanced | `siteStylesheet` ("Site Stylesheet") | `Interact.CodeMirrorEditor`, config `filePath: "client.css"` | Same as above. Out of scope. |
+
+**How the CSS is read:** the CodeMirror editor loads the file with
+`GET /rebraco/CodeMirror/GetFileContents?websiteNodeId=<id>&domain=<domain name>&suffix=default.css` (or `client.css`). The response body is the raw CSS text, not JSON **(observed: 86,954 chars on Kehoe, identical to `styles/home.css` on the `kehoe-rv` branch)**.
+
+**How the CSS is written:** there is no separate save endpoint. The editor puts the file contents into the property value, and the normal `PostSave` of the Website node writes the file server-side (the controller's own comment: "umbraco is setting the value to "" after saving"). So `css push` = a `PostSave` of the domain node with `defaultSiteStylesheet` set to the new CSS.
+
+**⚠ Wipe risk:** a domain-node replay built naively from `GetById` would post `""` for **both** stylesheet aliases, which could empty the live `default.css` and `client.css`. Any `PostSave` of a Website node (`css push`, `head push`) **must** first fill `defaultSiteStylesheet` and `siteStylesheet` from `GetFileContents` (then override only the target), and must refuse to post if either fetch fails. The backup taken before the write must include both files.
+
+**Other sensitive fields on the Website node:** `formsPdfUserPassword` (`Interact.PasswordField`) comes back as a `~!~…~!~` masked or encoded value. The editor posts back whatever `GetById` returned, so the replay does too: never log it, never write it into backups that might be committed, and don't change it.
+
+**Verification (FR-013):** after a CSS publish, `GetFileContents?suffix=default.css` must equal the pushed CSS (normalized). Then fetch the public `assets.interactcp.com/<dealer>/css/<domainId>_default.css` with a cache-busting query. If it hasn't updated within 30 s, report "published, but the public stylesheet hasn't refreshed yet" and exit 1. For head HTML, re-`GetById` and compare `pageHeadHtml`.
 
 ## 5. Identity and the domain match
 
