@@ -25,7 +25,7 @@ Findings and decisions for the unknowns in [plan.md](plan.md). Facts marked **(o
 |---|---|---|
 | Children | `GET /rebraco/ContentTree/GetNodes?id=<id>&application=content` | Array of `{id, name, hasChildren, …}` |
 | Item | `GET /rebraco/Content/GetById?id=<id>` | Body prefixed with `)]}',`, then `{id, name, path, tabs:[{label, properties:[{alias, value, editor}]}]}` |
-| Account root | the iframe hash `#/content/content/edit/<rootId>` on first load | The root's children are the domain nodes |
+| Account root | `GetNodes?id=-1` → the first node is the account root **(observed 2026-11-25)** | The root's children are the domain nodes |
 
 Field aliases observed:
 - Snippets: `content` (TinyMCE), `pageFooterScripts`, `conditions`

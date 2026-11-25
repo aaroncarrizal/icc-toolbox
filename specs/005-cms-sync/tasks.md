@@ -22,39 +22,39 @@ description: "Task list for the CMS sync tool"
 
 ## Phase 1: Setup
 
-- [ ] T001 Add script `"cms": "node src/tools/cms/index.ts"` to `package.json`, right after `img:compress`, and create folder `src/tools/cms/`
+- [x] T001 Add script `"cms": "node src/tools/cms/index.ts"` to `package.json`, right after `img:compress`, and create folder `src/tools/cms/`
 - [ ] T002 **Spike (no code merged):** with the user signed into the CMS in the debug Chrome and the user's OK, open the CMS tab, enable the CDP `Network` domain, do one manual **Save and publish** on the `social-icons` snippet without changing its content, and record the request (URL, method, headers including any XSRF token and its cookie name, body format and the `action` value for publish) and the response shape in `specs/005-cms-sync/research.md` §3. In the same session, `GetById` the domain node (Kehoe: 529126) and record the exact aliases of the default CSS (CSS tab) and head HTML (Developer tab) in research.md §4. Then decide between **replay** and **editor fallback** and write the decision at the top of §3.
 
 ---
 
 ## Phase 2: Foundational (blocking for every story)
 
-- [ ] T003 `git mv src/tools/css-injector/cdp.ts src/shared/cdp.ts` and update the imports in `src/tools/css-injector/{index,chrome,injector,dbg,css-cli,console-log}.ts` to `../../shared/cdp.ts` (whichever of those import it)
-- [ ] T004 In `src/shared/cdp.ts`, make `pickSitePage()`'s "first http(s) tab" fallback skip tabs whose host ends in `interactcp.com`, so `dbg`/`css` never act on the CMS tab (research §1, FR-003)
-- [ ] T005 Run `npm run typecheck`, then smoke-test `npm run dev` (Ready line), `npm run css -- list`, `npm run dbg -- box body` and `npm run clamp -- 24` (quickstart #15). Commit as `refactor: move CDP client to src/shared for reuse by cms tool`
-- [ ] T006 [P] Create `src/tools/cms/session.ts`:
+- [x] T003 `git mv src/tools/css-injector/cdp.ts src/shared/cdp.ts` and update the imports in `src/tools/css-injector/{index,chrome,injector,dbg,css-cli,console-log}.ts` to `../../shared/cdp.ts` (whichever of those import it)
+- [x] T004 In `src/shared/cdp.ts`, make `pickSitePage()`'s "first http(s) tab" fallback skip tabs whose host ends in `interactcp.com`, so `dbg`/`css` never act on the CMS tab (research §1, FR-003)
+- [x] T005 Run `npm run typecheck`, then smoke-test `npm run dev` (Ready line), `npm run css -- list`, `npm run dbg -- box body` and `npm run clamp -- 24` (quickstart #15). Commit as `refactor: move CDP client to src/shared for reuse by cms tool`
+- [x] T006 [P] Create `src/tools/cms/session.ts`:
   - `openCmsSession()`: find a page target whose URL starts with `https://www.interactcp.com/manage` via `listPages()`; if none, `PUT ${CDP_HTTP}/json/new?https://www.interactcp.com/manage/Site` (no `Target.*`); connect with `Cdp.connect(wsUrlFor(target))`; navigate to `/manage/Site` if needed and wait (≤ 15 s) for the Umbraco iframe.
   - `iframeFetch(cdp, path, init?)`: run `fetch` inside `document.querySelector('iframe').contentWindow` through a **self-contained** `cdp.evaluate` function and return `{status, text}`.
   - Exit 1 with `not signed in — open the CMS tab in the debug Chrome and sign in once` when the page redirects to a login form or a request returns 401.
-- [ ] T007 [P] Create `src/tools/cms/api.ts`:
+- [x] T007 [P] Create `src/tools/cms/api.ts`:
   - `parseUmbraco(text)` strips the `)]}',` prefix and `JSON.parse`s.
   - `getNodes(session, id)` wraps `GET /rebraco/ContentTree/GetNodes?id=<id>&application=content` and returns `{id, name, hasChildren}[]`.
   - `getItem(session, id)` wraps `GET /rebraco/Content/GetById?id=<id>` and returns `{id, name, fields: Record<alias,string>}`, flattening `tabs[].properties[]`.
   - `rootId(session)` reads the account root from the iframe hash on first load (research §2).
-- [ ] T008 Create the identity helpers in `src/tools/cms/session.ts`:
+- [x] T008 Create the identity helpers in `src/tools/cms/identity.ts` (separate file to avoid a session↔api import cycle):
   - `readIdentity(session, siteUrl)` returns `{account, domains: {id,name}[], match}`: the account from the CMS header text `<user> | <Dealer>`, the domains = `getNodes(rootId)`, and the match = the domain whose name equals the host of `siteUrl` without `www.` (research §5).
   - `assertIdentity(identity, map?)` exits 1 naming both values when there's no match, or when `map.account`/`map.domain.id` differ (FR-004).
-- [ ] T009 [P] Create `src/tools/cms/map.ts`:
+- [x] T009 [P] Create `src/tools/cms/map.ts`:
   - `normalize(text)`: CRLF→LF, trim trailing whitespace per line, collapse runs of blank lines, trim the ends.
   - `fingerprint(text)` = `"sha256:" + hex` of the normalized text (`node:crypto`).
   - `readMap()`/`writeMap()` for `snippets/.cms-map.json`, with the exact shape in data-model.md SiteMap (`version: 1`, `account`, `domain {id,name}`, `pulledAt`, `files{path:{id,name,alias,hash}}`).
   - `fileFor(kind, path, name, alias)` follows the FieldTarget table in data-model.md verbatim: snippet `content` → `snippets/<path>/<name>.html` (top level `snippets/<name>.html`); snippet `pageFooterScripts` (only when non-empty) → `…/<name>-footer-scripts.html`; page `bodyContent` → `snippets/pages/<name>.html`; page `pageFooterScripts` (non-empty) → `snippets/pages/<name>-footer-scripts.html`; domain CSS → `styles/home.css`; domain head → `snippets/site/head.html`.
   - `syncState(localHash, cmsHash, mapHash)` returns `unchanged|local|remote|both|unmapped` per the SyncState table.
-- [ ] T010 Create `src/tools/cms/index.ts` with `commander`:
+- [x] T010 Create `src/tools/cms/index.ts` with `commander`:
   - a top-level description and `--help`;
   - a small reader for `.cssinjector.json` in `src/tools/cms/index.ts` that returns only `url`, `username` and `password`. Don't import `src/tools/css-injector/config.ts`: constitution I forbids cross-tool imports.
   - shared output helpers `line(status, item, detail)` → `[cms] <status padded>  <item>  <detail>` and `summary(counts)`; `process.exitCode = 1` on any failure.
-- [ ] T011 Run `npm run typecheck`; commit as `feat: add cms tool skeleton (session, api, map)`
+- [x] T011 Run `npm run typecheck`; commit as `feat: add cms tool skeleton (session, api, map)`
 
 **Checkpoint**: the CMS tab can be opened and read from Node; the map helpers exist.
 
