@@ -55,6 +55,9 @@ export interface DomainAliases {
   head: string;
 }
 
+/** The Website node aliases confirmed by the T002 spike (research §4). */
+export const DOMAIN_ALIASES: DomainAliases = { css: "defaultSiteStylesheet", head: "pageHeadHtml" };
+
 /**
  * Local path for one (item, alias), per data-model.md FieldTarget.
  * Returns null for aliases the tool doesn't sync.

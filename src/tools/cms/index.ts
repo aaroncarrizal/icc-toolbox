@@ -3,7 +3,8 @@ import { Command } from "commander";
 import { getNodes } from "./api.ts";
 import { assertIdentity, readIdentity } from "./identity.ts";
 import { readMap } from "./map.ts";
-import { fail, info, readSiteConfig } from "./output.ts";
+import { fail, info, readSiteConfig, summary } from "./output.ts";
+import { collectItems, pull } from "./pull.ts";
 import { CmsError, openCmsSession, type CmsSession } from "./session.ts";
 
 /** Open the CMS session, run `fn`, always close; turn known errors into one clean line + exit 1. */
@@ -62,6 +63,29 @@ program
         }
       };
       await print(domain.id, 1, false);
+    });
+  });
+
+program
+  .command("pull")
+  .description(
+    "Write every snippet, the home page, the dealer CSS and the head HTML to files (or, with `page <name…>`, only those pages)",
+  )
+  .argument("[page...]", "`page <name…>` to pull only those pages")
+  .option("--force", "overwrite files that have local changes")
+  .action(async (args: string[], opts: { force?: boolean }) => {
+    let pages: string[] | null = null;
+    if (args.length > 0) {
+      if (args[0] !== "page" || args.length < 2) fail("usage: pull [--force]  or  pull page <name…> [--force]");
+      pages = args.slice(1);
+    }
+    const config = readSiteConfig();
+    await withSession(async (session) => {
+      const id = await readIdentity(session, config.url);
+      const domain = assertIdentity(id, await readMap());
+      const items = await collectItems(session, domain, pages);
+      await pull(items, { account: id.account, domain: { id: domain.id, name: domain.name } }, { force: !!opts.force });
+      summary();
     });
   });
 

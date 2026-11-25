@@ -78,12 +78,12 @@ description: "Task list for the CMS sync tool"
 
 **Independent Test:** quickstart #3, #5, #6.
 
-- [ ] T015 [US1] Create `src/tools/cms/pull.ts`:
+- [x] T015 [US1] Create `src/tools/cms/pull.ts`:
   - `collectItems(session, domainId, pages: string[])`: walk the `snippets` folder recursively, building each snippet's folder `path`; add the `home` page, plus any named pages found among the domain's children (refuse unknown names with `failed  page <name>  not found`); add the domain item with its CSS and head aliases from research §4.
   - Return `{kind, id, name, path, fields}` with only the aliases listed in data-model FieldTarget.
-- [ ] T016 [US1] Implement `pull` in `src/tools/cms/pull.ts`: for each (item, alias) with a non-empty value (always for `content`/`bodyContent`/CSS/head), compute the file with `fileFor`, decide with `syncState` (overwrite `unchanged`/`remote`/new; `skipped` for `local`/`both` unless `--force`, FR-006), write the file (create folders), print `pulled|skipped|same`, then write the map with `account`, `domain`, `pulledAt` and updated hashes, never removing entries for files that still exist
-- [ ] T017 [US1] Wire `pull [--force]` and `pull page <name…> [--force]` in `src/tools/cms/index.ts`; `assertIdentity` before reading (FR-004)
-- [ ] T018 [US1] Run quickstart #3 (scratch branch from `kehoe-rv` with `snippets/` removed, timed: < 60 s, SC-001), #5 and #6; confirm the written files match the committed Kehoe snippets byte for byte after `normalize`; commit as `feat: add cms pull`
+- [x] T016 [US1] Implement `pull` in `src/tools/cms/pull.ts`: for each (item, alias) with a non-empty value (always for `content`/`bodyContent`/CSS/head), compute the file with `fileFor`, decide with `syncState` (overwrite `unchanged`/`remote`/new; `skipped` for `local`/`both` unless `--force`, FR-006), write the file (create folders), print `pulled|skipped|same`, then write the map with `account`, `domain`, `pulledAt` and updated hashes, never removing entries for files that still exist
+- [x] T017 [US1] Wire `pull [--force]` and `pull page <name…> [--force]` in `src/tools/cms/index.ts`; `assertIdentity` before reading (FR-004)
+- [x] T018 [US1] Run quickstart #3 (scratch branch from `kehoe-rv` with `snippets/` removed, timed: < 60 s, SC-001), #5 and #6; confirm the written files match the committed Kehoe snippets byte for byte after `normalize`; commit as `feat: add cms pull`
 
 **Checkpoint**: MVP. Builds can start from `npm run cms -- pull`.
 
