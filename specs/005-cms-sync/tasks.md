@@ -66,9 +66,9 @@ description: "Task list for the CMS sync tool"
 
 **Independent Test:** quickstart #1 and #2.
 
-- [ ] T012 [US5] Add `whoami` to `src/tools/cms/index.ts`: print `account`, then each domain with `(id)` and `← matches .cssinjector.json` on the match, using the exact format in contracts/cli.md; exit 1 when there's no match or no sign-in
-- [ ] T013 [US5] Add `tree [--depth <n>]` (default 4) to `src/tools/cms/index.ts`: walk `getNodes` from the matched domain id and print indented `id name`, recursing only into `snippets` and its folders plus the domain's direct children (FR-015)
-- [ ] T014 [US5] Run quickstart #1 and #2 on Kehoe RV, then commit as `feat: add cms whoami and tree`
+- [x] T012 [US5] Add `whoami` to `src/tools/cms/index.ts`: print `account`, then each domain with `(id)` and `← matches .cssinjector.json` on the match, using the exact format in contracts/cli.md; exit 1 when there's no match or no sign-in
+- [x] T013 [US5] Add `tree [--depth <n>]` (default 4) to `src/tools/cms/index.ts`: walk `getNodes` from the matched domain id and print indented `id name`, recursing only into `snippets` and its folders plus the domain's direct children (FR-015)
+- [x] T014 [US5] Run quickstart #1 and #2 on Kehoe RV, then commit as `feat: add cms whoami and tree`
 
 ---
 
