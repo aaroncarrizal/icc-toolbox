@@ -114,3 +114,68 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) =>
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return out;
 }
+
+export interface SaveResult {
+  /** The item as the CMS saved it (same field shape as getItem). */
+  saved: CmsItem;
+}
+
+/**
+ * Publish one field of one item by replaying the editor's own save (research §3): a fresh GetById, every
+ * editable property sent back unchanged except `alias`, POSTed from inside the CMS iframe.
+ *
+ * A Website node's stylesheets are files, and GetById returns "" for them: posting that back could wipe
+ * the live CSS. So for a Website node both are filled from GetFileContents first, and the save is refused
+ * if either can't be read (research §4).
+ */
+export async function saveField(session: CmsSession, id: number, alias: string, text: string): Promise<SaveResult> {
+  const item = await getItem(session, id);
+  if (!(alias in item.fields)) throw new CmsError(`${item.name} (${id}) has no field "${alias}"`);
+  const fields = { ...item.fields };
+  if (item.contentTypeAlias === "Website") {
+    const domain = { id: item.id, name: item.name };
+    const [def, client] = await Promise.all([
+      getSiteFile(session, domain, "default.css"),
+      getSiteFile(session, domain, "client.css"),
+    ]);
+    if ("defaultSiteStylesheet" in fields) fields.defaultSiteStylesheet = def;
+    if ("siteStylesheet" in fields) fields.siteStylesheet = client;
+  }
+  fields[alias] = text;
+
+  const contentItem = {
+    id: item.id,
+    properties: Object.entries(fields).map(([a, value]) => ({ id: 0, alias: a, value })),
+    name: item.name,
+    contentTypeAlias: item.contentTypeAlias,
+    parentId: item.parentId,
+    action: "publish",
+    templateAlias: item.templateAlias,
+  };
+  const res = await session.cdp.evaluate(async (json: string) => {
+    const frame = document.querySelector("iframe") as HTMLIFrameElement | null;
+    const w = (frame && frame.contentWindow) || window;
+    const body = new FormData();
+    body.append("contentItem", json);
+    const r = await w.fetch("/rebraco/Content/PostSave", { method: "POST", body, credentials: "include" });
+    return { status: r.status, text: await r.text() };
+  }, JSON.stringify(contentItem));
+  if (res.status === 401 || res.status === 403) throw new CmsError("not signed in — sign in to the CMS tab again");
+  let parsed: {
+    notifications?: Array<{ header?: string; message?: string }>;
+    ModelState?: Record<string, unknown>;
+    Message?: string;
+  };
+  try {
+    parsed = parseUmbraco(res.text);
+  } catch {
+    throw new CmsError(`save returned ${res.status} with a non-JSON body`);
+  }
+  const notes = parsed.notifications ?? [];
+  if (res.status !== 200 || !notes.some((n) => n.header === "Content published")) {
+    const why = notes.map((n) => [n.header, n.message].filter(Boolean).join(": ")).join("; ") || parsed.Message || "";
+    const model = parsed.ModelState && Object.keys(parsed.ModelState).length ? ` ${JSON.stringify(parsed.ModelState)}` : "";
+    throw new CmsError(`save returned ${res.status}${why ? ` (${why})` : ""}${model}`);
+  }
+  return { saved: await getItem(session, id) };
+}

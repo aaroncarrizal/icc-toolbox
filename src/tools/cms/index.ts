@@ -6,6 +6,7 @@ import { assertIdentity, readIdentity } from "./identity.ts";
 import { readMap } from "./map.ts";
 import { fail, info, readSiteConfig, summary } from "./output.ts";
 import { collectItems, pull } from "./pull.ts";
+import { pushFiles, requireMap, restore } from "./push.ts";
 import { CmsError, openCmsSession, type CmsSession } from "./session.ts";
 
 /** Open the CMS session, run `fn`, always close; turn known errors into one clean line + exit 1. */
@@ -102,6 +103,45 @@ program
     await withSession(async (session) => {
       assertIdentity(await readIdentity(session, config.url), map);
       await diff(session, map, files, { show: !!opts.show });
+      summary();
+    });
+  });
+
+program
+  .command("push")
+  .description("Preview (default) or, with --yes, back up, publish and verify local files in the CMS")
+  .argument("<file...>", "mapped files, or `page <name…>` for snippets/pages/<name>.html")
+  .option("--yes", "actually publish (without it, nothing is written)")
+  .option("--force", "publish even if the CMS changed since the last pull")
+  .action(async (args: string[], opts: { yes?: boolean; force?: boolean }) => {
+    let files = args;
+    if (args[0] === "page") {
+      if (args.length < 2) fail("usage: push page <name…> [--yes] [--force]");
+      files = args.slice(1).map((n) => `snippets/pages/${n}.html`);
+    }
+    const config = readSiteConfig();
+    await withSession(async (session) => {
+      const map = await requireMap();
+      assertIdentity(await readIdentity(session, config.url), map);
+      await pushFiles(session, config, map, files, { yes: !!opts.yes, force: !!opts.force });
+      summary();
+    });
+  });
+
+program
+  .command("restore")
+  .description("Publish a backup from debug/cms-backup/ (default: the newest for <id>) back to its item")
+  .argument("<id>", "CMS item id")
+  .argument("[backupFile]", "a specific backup file")
+  .option("--yes", "actually publish (without it, nothing is written)")
+  .option("--force", "restore even if the backup fails the pre-publish lint")
+  .action(async (id: string, backupFile: string | undefined, opts: { yes?: boolean; force?: boolean }) => {
+    if (!/^\d+$/.test(id)) fail(`"${id}" is not a CMS id`);
+    const config = readSiteConfig();
+    await withSession(async (session) => {
+      const map = await requireMap();
+      assertIdentity(await readIdentity(session, config.url), map);
+      await restore(session, config, map, Number(id), backupFile, { yes: !!opts.yes, force: !!opts.force });
       summary();
     });
   });

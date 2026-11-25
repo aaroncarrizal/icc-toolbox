@@ -106,17 +106,17 @@ description: "Task list for the CMS sync tool"
 
 **Independent Test:** quickstart #7–#11.
 
-- [ ] T021 [P] [US2] Create `src/tools/cms/lint.ts` with `lintForPush(html)`, returning a list of reasons (FR-011):
+- [x] T021 [P] [US2] Create `src/tools/cms/lint.ts` with `lintForPush(html)`, returning a list of reasons (FR-011):
   - every `"assetId"` inside an `ImageRotator` macro's `Images="…"` attribute (decode `&quot;`) must be a number (`null` broke the rotator, research §7);
   - no `<(div|p|h[1-6]|ul|ol|li|section|table|form)\b` between an `<a\b[^>]*>` and its `</a>`.
-- [ ] T022 [P] [US2] Create `src/tools/cms/backup.ts`: `writeBackup(id, alias, text)` → `debug/cms-backup/<id>-<alias>-<YYYYMMDDTHHmmssZ>.html` (raw value, no header, folder created); `newestBackup(id, alias?)`; `listBackups(id)`
-- [ ] T023 [US2] Add `saveField(session, item, alias, text)` to `src/tools/cms/api.ts`, implementing the T002 decision (**replay**, research §3):
+- [x] T022 [P] [US2] Create `src/tools/cms/backup.ts`: `writeBackup(id, alias, text)` → `debug/cms-backup/<id>-<alias>-<YYYYMMDDTHHmmssZ>.html` (raw value, no header, folder created); `newestBackup(id, alias?)`; `listBackups(id)`
+- [x] T023 [US2] Add `saveField(session, item, alias, text)` to `src/tools/cms/api.ts`, implementing the T002 decision (**replay**, research §3):
   - **replay (chosen):** from a fresh `GetById`, POST `/rebraco/Content/PostSave` from inside the iframe as `multipart/form-data` with one part `contentItem` = `{id, name, contentTypeAlias, parentId, templateAlias (from `_umb_template`), action: "publish", properties: [every non-`_umb_` alias as {id: 0, alias, value}]}`, changing only `alias`. No XSRF header is needed. Success = `notifications[].header === "Content published"`. For a `Website` item, first fill `defaultSiteStylesheet`/`siteStylesheet` from `CodeMirror/GetFileContents` (`default.css`/`client.css`) and refuse if either fetch fails (wipe risk, research §4);
   - **fallback (not built unless replay breaks):** one self-contained `cdp.evaluate` that sets the hash to `#/content/content/edit/<id>`, waits ≤ 20 s for `input[name="headerName"]` to equal `item.name` and for exactly one initialized TinyMCE editor attached to the document whose id starts with `<alias>_`, then `setContent`, fires `change`, calls `save()`, clicks the visible "Save and publish" button and waits for the success notification.
-- [ ] T024 [US2] Create `src/tools/cms/verify.ts`:
+- [x] T024 [US2] Create `src/tools/cms/verify.ts`:
   - `verifyItem(session, id, alias, pushed)`: re-read, require equal normalized fingerprints and an equal `UMBRACO_MACRO` count, otherwise return the reason.
   - `verifyRender(siteUrl, auth, extraPaths)`: GET `<origin>/?nocache=<rand>`, `<origin>/contact-us?nocache=<rand>` and any extra paths, sending Basic Auth **only** to that origin, and fail on `An error occurred while rendering the macro` (FR-010).
-- [ ] T025 [US2] Create `src/tools/cms/push.ts` with `pushFiles(files, {yes, force, pages})`, per file in this order (data-model state transitions):
+- [x] T025 [US2] Create `src/tools/cms/push.ts` with `pushFiles(files, {yes, force, pages})`, per file in this order (data-model state transitions):
   - resolve the map entry (`refused … unmapped` → "create the item in the CMS, then `cms pull`");
   - `assertIdentity` again (identity rechecked before each write);
   - `lintForPush` → `refused`;
@@ -124,9 +124,9 @@ description: "Task list for the CMS sync tool"
   - without `--yes`: print `would-push  <file>  <name> (<id>) <alias>  +N/-M lines` and continue (FR-008);
   - with `--yes`: `writeBackup` → `saveField` → `verifyItem` → `verifyRender` (plus `/<name>` for pages) → update that file's map hash → `pushed`.
   - On any failure: `failed  <file>  <reason>  (restore: npm run cms -- restore <id> --yes)` and exit code 1.
-- [ ] T026 [US2] Add `restore <id> [backupFile] [--yes]` in `src/tools/cms/push.ts`: pick the newest backup (or the given file), then go through the same preview, `--yes`, backup-of-current, save and verify steps; update the map hash for the file mapped to that id (FR-012)
-- [ ] T027 [US2] Wire `push <file…>`, `push page <name…>` and `restore` in `src/tools/cms/index.ts` with `--yes` and `--force`
-- [ ] T028 [US2] **With the user's approval:** run quickstart #7–#11 on Kehoe RV using `snippets/social-icons.html` and a test rotator copy (time #8: < 15 s, SC-002), restoring every change at the end. Commit as `feat: add cms push and restore with backups and verification`
+- [x] T026 [US2] Add `restore <id> [backupFile] [--yes]` in `src/tools/cms/push.ts`: pick the newest backup (or the given file), then go through the same preview, `--yes`, backup-of-current, save and verify steps; update the map hash for the file mapped to that id (FR-012)
+- [x] T027 [US2] Wire `push <file…>`, `push page <name…>` and `restore` in `src/tools/cms/index.ts` with `--yes` and `--force`
+- [ ] T028 [US2] **With the user's approval:** run quickstart #7–#11 on **RV Roof and Repair** (`rvroofok.builds.interactrv.com`, branch `rv-roof-and-repair`; NOT Kehoe, which is in QA) from a scratch worktree, leaving the site exactly as before using `snippets/social-icons.html` and a test rotator copy (time #8: < 15 s, SC-002), restoring every change at the end. Commit as `feat: add cms push and restore with backups and verification`
 
 **Checkpoint**: builds can publish HTML with one safe command.
 
