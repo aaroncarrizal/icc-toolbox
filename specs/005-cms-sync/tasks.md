@@ -95,8 +95,8 @@ description: "Task list for the CMS sync tool"
 
 **Independent Test:** quickstart #4, plus a manual CMS edit showing as `remote`.
 
-- [ ] T019 [US3] Create `src/tools/cms/diff.ts`: for each mapped file (or the given files), read local text and the CMS field (`getItem`), compute both fingerprints, and print `same|local|remote|both|unmapped` via `syncState`; with `--show`, print a minimal unified line diff (an LCS-free simple diff: changed lines with `-`/`+` and line numbers) for files that aren't `same`
-- [ ] T020 [US3] Wire `diff [file…] [--show]` in `src/tools/cms/index.ts`; run quickstart #4 (every file `same`, SC-006) and the hand-edit check; commit as `feat: add cms diff`
+- [x] T019 [US3] Create `src/tools/cms/diff.ts`: for each mapped file (or the given files), read local text and the CMS field (`getItem`), compute both fingerprints, and print `same|local|remote|both|unmapped` via `syncState`; with `--show`, print a minimal unified line diff (an LCS-free simple diff: changed lines with `-`/`+` and line numbers) for files that aren't `same`
+- [x] T020 [US3] Wire `diff [file…] [--show]` in `src/tools/cms/index.ts`; run quickstart #4 (every file `same`, SC-006) and the hand-edit check; commit as `feat: add cms diff`
 
 ---
 

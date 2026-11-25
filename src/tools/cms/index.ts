@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { getNodes } from "./api.ts";
+import { diff } from "./diff.ts";
 import { assertIdentity, readIdentity } from "./identity.ts";
 import { readMap } from "./map.ts";
 import { fail, info, readSiteConfig, summary } from "./output.ts";
@@ -85,6 +86,22 @@ program
       const domain = assertIdentity(id, await readMap());
       const items = await collectItems(session, domain, pages);
       await pull(items, { account: id.account, domain: { id: domain.id, name: domain.name } }, { force: !!opts.force });
+      summary();
+    });
+  });
+
+program
+  .command("diff")
+  .description("Show which files differ from the CMS: same | local | remote | both | unmapped")
+  .argument("[file...]", "files to check (default: every mapped file)")
+  .option("--show", "print the changed lines for files that aren't `same`")
+  .action(async (files: string[], opts: { show?: boolean }) => {
+    const config = readSiteConfig();
+    const map = await readMap();
+    if (!map) fail("no snippets/.cms-map.json yet — run `npm run cms -- pull` first");
+    await withSession(async (session) => {
+      assertIdentity(await readIdentity(session, config.url), map);
+      await diff(session, map, files, { show: !!opts.show });
       summary();
     });
   });
