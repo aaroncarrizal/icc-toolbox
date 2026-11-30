@@ -1,6 +1,6 @@
 ---
 name: start-build
-description: Start a dealer homepage build from a mockup. Use when the user gives a Figma link or a mockup image for a dealer site that is already set up (or types /start-build). Copies the site's CMS snippets and dealer CSS into the repo, commits them, reads the mockup, rewrites the snippets to match it, publishes the HTML to the CMS (after the user confirms), then styles and refines home.css at every breakpoint.
+description: Start a dealer homepage build from a mockup. Use when the user gives a Figma link or a mockup image for a dealer site that is already set up (or types /start-build). Pulls the site's CMS snippets and dealer CSS into the repo with `npm run cms`, commits them, reads the mockup, rewrites the snippets to match it, publishes the HTML to the CMS with `npm run cms -- push` (after the user confirms), then styles and refines home.css at every breakpoint.
 ---
 
 # Start a Build From a Mockup
@@ -18,26 +18,23 @@ Throughout: follow **Fix Priority**, **CSS Style Rules** and **CMS Shortcodes** 
 3. **Only one injector may run.** List node processes running `css-injector`. If one is already running, reuse it and don't start another. Two injectors fight over the same tab and re-apply stale CSS. If you start `npm run dev` yourself, remember its PID: stopping the npm task can leave the node child alive, so kill the PID when you're done.
 4. Ask the user for anything you can't find: the image CDN folder (e.g. `/<dealer>/images/home`) and the mockup if it isn't attached.
 
-## 1. Copy the CMS snippets locally
+## 1. Pull the CMS content locally
 
-Until the `cms` tool exists (see `specs/005-cms-sync/proposal.md`), use the Chrome extension on the user's CMS session.
+Use `npm run cms` (see **CMS Sync** in AGENTS.md). It reads through the user's own CMS sign-in in the injector's Chrome.
 
-1. Open `https://www.interactcp.com/manage` in a **new tab** and read `#ddlAsAccount`'s selected option. It must be the dealer. **Impersonation is session-wide.** If it shows another dealer, ask before switching: switching changes every CMS tab the user has open.
-2. Open `/manage/Site`. The editor is Umbraco under `/rebraco`, inside an iframe. Run every request through the iframe's `fetch` (it has the session cookies):
-   - Tree: `GET /rebraco/ContentTree/GetNodes?id=<id>&application=content`. Start from the account root (the iframe hash `#/content/content/edit/<rootId>` gives the id).
-   - Node: `GET /rebraco/Content/GetById?id=<id>`. Strip the `)]}',` prefix, then read `tabs[].properties[]`. Snippets keep their markup in `content` and their footer scripts in `pageFooterScripts`. Pages keep theirs in `bodyContent` and `pageFooterScripts`.
-3. **An account can hold several domains** (e.g. `kehoerv.builds…` and `kehoerv-2.builds…`). Use the domain node whose name matches the URL in `.cssinjector.json`, and confirm it by curling the homepage and matching the section order.
-4. The extension blocks returned text that contains URLs or base64. Don't work around that filter. Instead, build one JSON bundle in the page (`{domain, snippets: {"<path>": {id, content, footerScripts}}, home: {body, pageFooterScripts}}`, walking the `snippets` folder recursively), then download it as a single `Blob` file. Chrome may ask to allow the download; tell the user to accept it, and look for `.crdownload` leftovers.
-5. Split the bundle into `snippets/<path>.html` (e.g. `header/header.html`, `sections/home-hero/home-hero.html`). Add `<path>-footer-scripts.html` when footer scripts aren't empty, plus `snippets/pages/home.html` and `pages/home-footer-scripts.html`. Keep the node IDs: macros reference them as `Snippet="<id>"`.
-6. Commit: `chore: export <site> build snippets from CMS`.
+1. The user signs in once: `https://www.interactcp.com/manage` in a **new tab** of the injector's Chrome (not the injector's own tab, which gets the dealer CSS injected), and impersonates the dealer. Never type a password.
+2. `npm run cms -- whoami`. The account must be the dealer and one domain must be marked `← matches .cssinjector.json`. **An account can hold several domains** (e.g. `kehoerv.builds…` and `kehoerv-2.builds…`); the tool picks the one matching `.cssinjector.json`. **Impersonation is session-wide**: if it's on another dealer, tell the user before switching it (Account Hop).
+3. `npm run cms -- tree` to see the snippet folders and ids, then `npm run cms -- pull`. It writes every snippet to `snippets/<folder>/<name>.html` (plus `-footer-scripts.html`), the homepage to `snippets/pages/home.html`, the dealer CSS (`<id>_default.css`) to `styles/home.css`, the site head HTML to `snippets/site/head.html`, and `snippets/.cms-map.json`. Macros reference snippets by id (`Snippet="<id>"`); `tree` shows them.
+4. Commit: `chore: pull <site> CMS content` (snippets, `styles/home.css`, `snippets/site/head.html`, `snippets/.cms-map.json`).
 
-## 2. Copy the dealer CSS locally
+**Fallback (only if `npm run cms` can't run):** read through the CMS tab the same way the tool does (`/rebraco/ContentTree/GetNodes`, `/rebraco/Content/GetById`, `/rebraco/CodeMirror/GetFileContents?…&suffix=default.css`, all via the `/rebraco` iframe's `fetch`). The Chrome extension blocks returned text that contains URLs or base64, so bundle everything into one JSON file and download it rather than reading it back. Reading this way is fine; **writing** the CMS any way other than `npm run cms` is not (constitution v1.3.0).
 
-`styles/home.css` **is** the dealer's `<id>_default.css`. In the CMS it lives on the **domain node** (e.g. `kehoerv.builds.interactrv.com`), **CSS** tab. The site head HTML, where Google Fonts links go, is on the same node's **Developer** tab. Find it with `grep '_default.css\|_client.css'` on the curled homepage, then `curl` both files into `styles/home.css`. They're public on `assets.interactcp.com`, so don't send auth to that host. Or use what the user pastes. Watch for a typo'd file name such as `home..css`, and rename it.
+## 2. Work against the dealer CSS
 
-- Turn the live copies off while you work, either with `npm run css -- off "*assets.interactcp.com/<dealer>/css/*"` (state file only) or with `stripPatterns` in the config. Otherwise the old rules keep overriding yours.
-- The pasted file may use CRLF line endings. Normalize before doing string replacements.
-- Commit: `chore: add <site> dealer CSS`.
+`styles/home.css` **is** the dealer's `<id>_default.css` (domain node → **CSS** tab), pulled in step 1. The site head HTML, where Google Fonts links go, is `snippets/site/head.html` (domain node → **Developer** tab).
+
+- Turn the live copy off while you work, either with `npm run css -- off "*assets.interactcp.com/<dealer>/css/*"` (state file only) or with `stripPatterns` in the config. Otherwise the old rules keep overriding yours.
+- Watch for a site that links a typo'd file name such as `home..css` (check the homepage's `<link>` tags).
 
 ## 3. Read the mockup
 
@@ -69,24 +66,19 @@ When the user gives an image folder: `npm run img:png -- <folder>` (only if JPG/
 
 ## 6. Publish the HTML to the CMS (needs a yes)
 
-List the nodes you'll overwrite and ask. Once the user agrees:
+1. `npm run cms -- diff` to see what you changed (`local`), then preview: `npm run cms -- push <file…>` (or `push page home`). It prints one `would-push … +N/-M lines` per file and writes nothing.
+2. Show the user the list and ask. Only after a yes in this conversation: run the same command with `--yes`.
+3. For each file, the tool rechecks the impersonated dealer and domain, refuses known pitfalls (an `ImageRotator` `assetId` that isn't a number, a block element inside `<a>`), refuses items changed in the CMS since the pull (`remote`/`both`: show the user, `--force` only if they agree), backs up the old value to `debug/cms-backup/`, publishes, re-reads it (same `UMBRACO_MACRO` count), and fetches the homepage and `/contact-us` for `An error occurred while rendering the macro`.
+4. A `failed` line names the restore command (`npm run cms -- restore <id> --yes`). Tell the user before restoring.
+5. Still check by eye: `curl` every rotator `imgUrl` (old slides often 404) and look at the homepage.
 
-1. Check the impersonated account again (step 1.1).
-2. For each node, in the CMS tab: set the iframe hash to `#/content/content/edit/<id>`, then wait until `input[name="headerName"]` equals the node name, the page shows the right domain, and exactly one *initialized, attached* TinyMCE editor exists whose id starts with `<alias>_` (`content` or `bodyContent`). Stale editors linger after navigation, so filter by `document.body.contains(editor.getContainer())`. Then call `editor.setContent(html)`, fire `change`, call `save()`, and click the visible **Save and publish** button.
-3. **Small edits:** read the stored value with `GetById` and string-replace in the page instead of retyping long markup. This avoids typos in SVG paths and macro parameters.
-4. Run one node per tool call. Several in one call can hit the 45-second limit.
-5. Verify each one: `GetById` shows the new value with the same `UMBRACO_MACRO` count, then `curl` the homepage (add `?nocache=$RANDOM`) and check the text renders and **there's no `An error occurred while rendering the macro`**.
-   - `ImageRotator` items need a numeric `assetId` (`0` works). `null` breaks the whole rotator.
-   - `curl` every rotator `imgUrl`. Old slides often 404.
-6. Close the CMS tab when you're done.
-
-The direct `contentResource` and `$http` calls fail from outside Angular. Use the editor flow above.
+If `npm run cms` can't run, hand the user the markup to paste into the CMS. Don't publish any other way.
 
 ## 7. CSS
 
 1. **Clean up first.** Delete homepage sections whose markup is gone (old hero, cards, welcome, types bar, the old footer, earlier "build" override blocks). Keep internal-page CSS (tow guides, testimonials, parts, compare, gallery, forms, utility classes) and base header/nav rules you still override. Keep a backup in the scratchpad.
 2. **Add new sections at the end of `home.css`**, one section comment each, scoped selectors, flex, brand variables, and `clamp()` from `npm run clamp -- <px>` for every font size, with unitless line heights.
-3. **Fonts:** the site loads only Roboto, and `home.css` can't `@import`. Declare the mockup families with fallbacks (`"Poppins", "Roboto", sans-serif`), then give the user the Google Fonts `<link>` HTML (only the weights used) to paste into the site head (domain node → **Developer** tab). Confirm the fonts loaded with `document.fonts` once it's live.
+3. **Fonts:** the site loads only Roboto, and `home.css` can't `@import`. Declare the mockup families with fallbacks (`"Poppins", "Roboto", sans-serif`), then add the Google Fonts `<link>` HTML (only the weights used) to `snippets/site/head.html`. Publish it with `npm run cms -- head push` (preview), then `--yes` after the user agrees. Confirm the fonts loaded with `document.fonts` once it's live.
 4. **Content width:** measure it from the mockup (the frame is usually 1600 px wide). Override the site's 1570 px `.container` per section with `width: 100%; max-width: <content + 30px>`.
 5. **Check:** `npm run dbg -- batch` with `crop "<section>" --at 1600`, `why` for anything that doesn't take, `errors`. Cross-origin iframes such as YouTube show blank in screenshots, so check them with `box` instead.
 
@@ -102,5 +94,6 @@ The direct `contentResource` and `$http` calls fail from outside Angular. Use th
 - Report to the user:
   - what changed in which layer (Fix Priority)
   - the estimated values (anything you couldn't read from the mockup)
-  - CMS work still open for them (font link, new nodes, media-picker items)
+  - CMS work still open for them (new nodes, media-picker items)
+- **Publish the CSS** when the user says it's ready: `npm run cms -- css push` (preview), then `--yes` after a yes. It waits up to 60 s for the public `<id>_default.css` to serve the new CSS. A "hasn't refreshed yet" failure means the CMS already has it and the CDN is slow, so don't restore. Then turn the live copy back on (`npm run css -- reset`) and check the site with nothing injected.
 - Commit when the user asks: `feat: style <site> homepage from mockup`.

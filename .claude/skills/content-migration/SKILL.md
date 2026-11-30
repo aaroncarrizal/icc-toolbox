@@ -9,7 +9,7 @@ Rebuild one old-site page as a new-site page body that the user pastes into the 
 
 **Use simple Bootstrap 3 as the base.** The new site already loads Bootstrap 3.3 (`row`, `col-*`, `img-responsive`, `center-block`, `text-center`, `carousel`). Build every page out of those. Only add CSS when Bootstrap genuinely can't get close to the old look, and keep it to minor tweaks (see **CSS** below). No custom grid systems, no inline styles beyond the hero background, no JavaScript.
 
-This tool never edits the CMS. Write the file, preview it live, then hand it to the user.
+Nothing edits the CMS outside `npm run cms`, and that needs the user's approval. Write the file, preview it live, then hand it to the user. If the page already exists in the CMS and the user wants it published: `npm run cms -- pull page <name>` (it maps the page and keeps your local file), `npm run cms -- push page <name>` to preview, then `--yes` after they agree.
 
 ## Output
 

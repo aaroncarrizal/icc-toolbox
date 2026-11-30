@@ -146,14 +146,14 @@ description: "Task list for the CMS sync tool"
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [ ] T032 [P] Update `AGENTS.md`:
+- [x] T032 [P] Update `AGENTS.md`:
   - add `npm run cms -- <command>` to the Commands table and `src/tools/cms/` to the Toolbox Layout and Architecture trees (with `src/shared/cdp.ts`);
   - add a "CMS Sync (`npm run cms`)" section summarizing contracts/cli.md and the v1.3.0 rule (writes only with `--yes`, after user approval);
   - change Fix Priority item 2's "this tool never edits the CMS itself" to "outside `npm run cms`, nothing edits the CMS".
-- [ ] T033 [P] Update `README.md`: add a "CMS sync" section under Tools with the one-time sign-in step and the command table from contracts/cli.md
-- [ ] T034 [P] Update `.claude/skills/start-build/SKILL.md`: replace step 1 (browser export) with `npm run cms -- whoami` + `pull`, and step 6 (editor publish) with `push` (preview, then ask, then `--yes`) and `css push`/`head push`. Keep the browser method only as a fallback note.
-- [ ] T035 [P] In `.claude/skills/content-migration/SKILL.md`, `.claude/skills/custom-forms/SKILL.md` and `.claude/skills/kenect-reviews/SKILL.md`, change "This tool never edits the CMS" to "Nothing edits the CMS outside `npm run cms`, and that needs the user's approval"
-- [ ] T036 Run `npm run typecheck`, `npm run cms -- --help`, every subcommand's `--help`, and quickstart #15 once more; commit as `docs: document cms tool in AGENTS.md, README and skills`
+- [x] T033 [P] Update `README.md`: add a "CMS sync" section under Tools with the one-time sign-in step and the command table from contracts/cli.md
+- [x] T034 [P] Update `.claude/skills/start-build/SKILL.md`: replace step 1 (browser export) with `npm run cms -- whoami` + `pull`, and step 6 (editor publish) with `push` (preview, then ask, then `--yes`) and `css push`/`head push`. Keep the browser method only as a fallback note.
+- [x] T035 [P] In `.claude/skills/content-migration/SKILL.md`, `.claude/skills/custom-forms/SKILL.md` and `.claude/skills/kenect-reviews/SKILL.md`, change "This tool never edits the CMS" to "Nothing edits the CMS outside `npm run cms`, and that needs the user's approval"
+- [x] T036 Run `npm run typecheck`, `npm run cms -- --help`, every subcommand's `--help`, and quickstart #15 once more; commit as `docs: document cms tool in AGENTS.md, README and skills`
 
 ---
 

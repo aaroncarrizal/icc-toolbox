@@ -10,6 +10,7 @@ Small command-line tools that speed up building, fixing and migrating ICC dealer
 | [Unit converters](#unit-converters-npm-run-clamp--vw--vh) | Turn a px size from a mockup into `clamp()` / `vw` / `vh` | `npm run clamp`, `vw`, `vh` |
 | [Image converter](#image-converter-npm-run-imgpng) | Convert `.jpg`/`.webp` to `.png` for upload | `npm run img:png` |
 | [Image compressor](#image-compressor-npm-run-imgcompress) | Shrink images to at most 1 MB each, keeping their format | `npm run img:compress` |
+| [CMS sync](#cms-sync-npm-run-cms) | Pull a dealer's CMS snippets, CSS and head HTML into the repo, and publish changes back with backups and checks | `npm run cms` |
 
 **Contents:** [Install](#install) · [Daily workflow](#daily-workflow) · [Tools](#tools) · [Working with Claude Code](#working-with-claude-code-optional) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing-to-the-toolbox)
 
@@ -124,7 +125,7 @@ See [Debug CLI](#debug-cli-npm-run-dbg) for every command.
 
 ### 5. Ship it
 
-The toolbox never touches the CMS. When the page looks right, take the finished `styles/home.css` (and any HTML from `snippets/`) to the dealer's site in the CMS as usual. Commit your work on the dealer branch:
+When the page looks right, publish the finished `styles/home.css` (and any HTML from `snippets/`) with [`npm run cms`](#cms-sync-npm-run-cms): `push` / `css push` to preview, then again with `--yes`. Or paste it into the CMS as usual. Commit your work on the dealer branch:
 
 ```bash
 git add -A
@@ -236,7 +237,7 @@ Inspects and edits the page the injector has open. `npm run dev` must be running
 | `inner <selector> "<html>"` / `@file.html` | Same, but replaces only what's inside the element |
 | `restore [selector]` | Undo `replace`/`inner` |
 
-HTML previews only change the open tab. Once it looks right, paste the markup into the CMS yourself.
+HTML previews only change the open tab. Once it looks right, put the markup in the matching `snippets/` file and publish it with `npm run cms -- push`, or paste it into the CMS yourself.
 
 **Screens and viewports**
 
@@ -355,6 +356,55 @@ npm run img:compress -- --help
 
 **Don't commit images to this repo.** Point both image tools at a folder outside it (e.g. your Downloads).
 
+### CMS sync (`npm run cms`)
+
+Copies a dealer's CMS content into the repo, shows what differs, and publishes your local changes back, so you don't copy and paste between the CMS editor and your files. It works through **your own CMS sign-in** in the injector's Chrome. It never stores or asks for a password.
+
+**Once per session:**
+
+1. Start `npm run dev` from the dealer branch.
+2. In the Chrome window it opens, open a **new tab** at `https://www.interactcp.com/manage` and sign in. Use a new tab: the injector's own tab gets the dealer CSS injected into it, which hides parts of the CMS page.
+3. Impersonate the dealer (user menu, top right → **Account Hop** or **Impersonate**).
+
+```bash
+npm run cms -- whoami                         # which dealer the CMS is on, and which domain matches .cssinjector.json
+npm run cms -- pull                           # snippets, homepage, dealer CSS and head HTML → files
+npm run cms -- diff --show                    # what differs between the repo and the CMS
+npm run cms -- push snippets/footer/footer.html          # preview: nothing is written
+npm run cms -- push snippets/footer/footer.html --yes    # publish, with backup and checks
+npm run cms -- css push --yes                 # styles/home.css → the dealer stylesheet
+npm run cms -- restore 529197 --yes           # put the last backup back
+npm run cms -- --help
+```
+
+```text
+[cms] would-push snippets/social-icons.html  social-icons (537582) content  +1/-0 lines
+[cms] pushed     snippets/social-icons.html  social-icons (537582) content  1.9 s
+```
+
+| Command | Does |
+|---|---|
+| `whoami` / `tree` | The impersonated dealer and its domains / the site's pages and snippets with their ids |
+| `pull [--force]` | Every snippet → `snippets/<folder>/<name>.html`, the homepage → `snippets/pages/home.html`, the dealer CSS → `styles/home.css`, the head HTML → `snippets/site/head.html`, plus `snippets/.cms-map.json` (commit it). Files you've changed locally are skipped unless `--force`. |
+| `pull page <name…>` | Only those pages, e.g. `pull page rv-service` |
+| `diff [file…] [--show]` | Per file: `same`, `local` (you changed it), `remote` (someone changed it in the CMS), `both`, or `unmapped` |
+| `push <file…>` / `push page <name…>` | Preview. Add `--yes` to publish. |
+| `css pull` / `css push` | `styles/home.css` ↔ the dealer stylesheet (`<id>_default.css`) |
+| `head pull` / `head push` | `snippets/site/head.html` ↔ the site head HTML (where Google Fonts links go) |
+| `restore <id> [file] [--alias a]` | Publish a backup back. Running it twice undoes the first one. |
+
+| Safety rule | Detail |
+|---|---|
+| Nothing is written without `--yes` | Without it, `push`/`css push`/`head push`/`restore` only show what would change. |
+| Right dealer only | Every write rechecks the impersonated dealer and the domain against `.cssinjector.json`. |
+| No overwriting others' edits | An item changed in the CMS since your last `pull` is refused (`--force` overrides). |
+| Known pitfalls refused | An image rotator item without a numeric `assetId`, a `<div>`/`<p>`/… inside a link, an empty stylesheet. |
+| Backup first | The old content goes to `debug/cms-backup/` before every write. |
+| Checked after | The item is re-read, nothing else on it may have changed, and the homepage and `/contact-us` must render without a macro error. `css push` also waits up to 60 s for the public stylesheet to update. |
+| Exit code | `1` if anything was refused or failed, otherwise `0`. |
+
+New snippets and pages are still created in the CMS by hand; run `pull` afterwards to map them.
+
 ---
 
 ## Working with Claude Code (optional)
@@ -364,7 +414,7 @@ Every tool works by hand. The repo is also set up for [Claude Code](https://clau
 | Skill | Use it when |
 |---|---|
 | `/set-up <dealer> <url>` | Starting a new dealer: creates the branch and fills in `.cssinjector.json` (detects Basic Auth for you) |
-| `/start-build <figma-link or image>` | Starting a homepage build from a mockup: copies the CMS snippets and dealer CSS, rewrites the snippets to match, publishes them to the CMS (after you confirm) and styles `home.css` at every breakpoint |
+| `/start-build <figma-link or image>` | Starting a homepage build from a mockup: pulls the CMS snippets and dealer CSS with `npm run cms`, rewrites the snippets to match, publishes them (after you confirm) and styles `home.css` at every breakpoint |
 | `/custom-forms` | Building or changing a lead form (fields, `FormType`, redirect, lead email routing) |
 | `/content-migration <old-page-url>` | Moving a page from the dealer's old site into `snippets/pages/` |
 | `/kenect-reviews <old-page-url>` | Moving the Kenect reviews carousel from the old site |
@@ -390,6 +440,10 @@ Reusable markup lives in `snippets/` (`snippets/pages/base.html` for migrated pa
 | The page looks like a phone even though the window is wide | A breakpoint emulation is still on: `npm run dbg -- bp reset`. |
 | Some of the site's CSS seems missing | Check `npm run css -- list` for stylesheets switched off. `npm run css -- reset` restores the config defaults. |
 | `npm warn install-scripts ... esbuild` on `npm install` | Harmless (see [Install](#install)). |
+| `[cms] error not signed in` | Your CMS sign-in expired. Sign in again in the CMS tab of the injector's Chrome. |
+| `[cms] error no domain in "<dealer>" matches <host>` | The CMS is impersonating a different dealer. Switch to the right one (Account Hop) and run the command again. |
+| The CMS page looks wrong or the user menu is missing | It's open in the injector's own tab, which gets the dealer CSS. Open the CMS in a new tab. |
+| `[cms] failed … the public stylesheet hasn't refreshed yet` | The CMS has your CSS; the CDN is slow. Check the site again in a few minutes. Don't run `restore` for this. |
 
 The injector reuses whatever Chrome is already listening on port 9222. If that Chrome isn't the injector's own (e.g. another debugging tool), close it first.
 
@@ -415,12 +469,13 @@ npm start           # run that bundle
 
 ```
 src/
-├── shared/                 # code used by 2+ tools
+├── shared/                 # code used by 2+ tools (cdp.ts, image-files.ts)
 └── tools/
     ├── css-injector/       # npm run dev / css / dbg
     ├── units/              # npm run clamp / vw / vh
     ├── image-convert/      # npm run img:png
-    └── image-compress/     # npm run img:compress
+    ├── image-compress/     # npm run img:compress
+    └── cms/                # npm run cms
 styles/  scripts/  snippets/  .cssinjector.json       # dealer working files (CSS injector)
 debug/   .chrome-profile/   .cssinjector.state.json   # local only, git-ignored
 specs/   .specify/                                    # design docs for past features (Spec Kit)
@@ -432,7 +487,8 @@ specs/   .specify/                                    # design docs for past fea
 - **Script names are a stable interface.** Don't rename existing ones; new tools get namespaced names (`img:png`).
 - **Adding a tool** = a folder under `src/tools/`, a script in `package.json`, and a section in this README and in [AGENTS.md](AGENTS.md).
 - **TypeScript runs directly on Node**, so relative imports keep the `.ts` extension, type-only imports use `import type`, and no `enum` / `namespace` / constructor parameter properties.
-- **Chrome is only reached through one page's own DevTools connection** (`Cdp.connectToSite()` in `src/tools/css-injector/cdp.ts`), never the browser-level one, no Puppeteer, no `Target.*` calls. A browser-level connection made an open DevTools window render a second DevTools inside itself. See [AGENTS.md → Rules for Working on This Tool](AGENTS.md#rules-for-working-on-this-tool).
+- **The CMS is only written through `npm run cms`**, with `--yes`. No other code (browser automation, scripts) saves CMS content.
+- **Chrome is only reached through one page's own DevTools connection** (`Cdp` in `src/shared/cdp.ts`), never the browser-level one, no Puppeteer, no `Target.*` calls. A browser-level connection made an open DevTools window render a second DevTools inside itself. See [AGENTS.md → Rules for Working on This Tool](AGENTS.md#rules-for-working-on-this-tool).
 - Code style: `src/` is hand-formatted (2 spaces, semicolons, double quotes) and excluded from Prettier. HTML/CSS snippets follow `.prettierrc.json`.
 
 ### How the injector works
@@ -447,4 +503,4 @@ specs/   .specify/                                    # design docs for past fea
 - [Fast Glob](https://github.com/mrmlnc/fast-glob): file matching
 - [Commander](https://github.com/tj/commander.js): CLI parsing for `npm run dev`
 - [sharp](https://sharp.pixelplumbing.com/): image conversion and compression
-- Chrome DevTools Protocol, through a minimal client in `src/tools/css-injector/cdp.ts` built on Node's built-in `WebSocket` and `fetch`, with no browser-automation library
+- Chrome DevTools Protocol, through a minimal client in `src/shared/cdp.ts` built on Node's built-in `WebSocket` and `fetch`, with no browser-automation library

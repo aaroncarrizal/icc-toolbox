@@ -12,7 +12,7 @@ The CMS doesn't allow `<script>` tags inside page content (security and Cookie C
 - a **loader script** in the page's **Page Footer Scripts** (Developer tab)
 - an empty **container div** in the page content
 
-This tool never edits the CMS. Build the code, preview it live, then hand it to the user.
+Nothing edits the CMS outside `npm run cms`, and that needs the user's approval. Build the code, preview it live, then hand it to the user. (A page's footer scripts are only mapped by `cms pull` when they aren't empty, so a first-time loader script is pasted in by hand.)
 
 ## 1. Find the public ID
 
