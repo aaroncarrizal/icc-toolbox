@@ -13,10 +13,16 @@ function extFor(alias: string): string {
   return alias === "defaultSiteStylesheet" || alias === "siteStylesheet" ? "css" : "html";
 }
 
-/** Save the item's current value before it's overwritten: `<id>-<alias>-<YYYYMMDDTHHmmssZ>.<ext>`, raw text. */
-export async function writeBackup(id: number, alias: string, text: string): Promise<string> {
-  await mkdir(BACKUP_DIR, { recursive: true });
-  const file = join(BACKUP_DIR, `${id}-${alias}-${stamp()}.${extFor(alias)}`).replace(/\\/g, "/");
+/**
+ * Save the item's current value before it's overwritten: `<id>-<alias>-<YYYYMMDDTHHmmssZ>.<ext>`, raw text.
+ * `safety` copies (fields a save rewrites but doesn't mean to change, e.g. the other stylesheet on a domain
+ * save) go in `safety/`, so `restore`'s "newest backup" never picks one: it would hold whatever the field had
+ * at that moment, not what the user last pushed over.
+ */
+export async function writeBackup(id: number, alias: string, text: string, safety = false): Promise<string> {
+  const dir = safety ? `${BACKUP_DIR}/safety` : BACKUP_DIR;
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, `${id}-${alias}-${stamp()}.${extFor(alias)}`).replace(/\\/g, "/");
   await writeFile(file, text);
   return file;
 }

@@ -179,3 +179,20 @@ export async function saveField(session: CmsSession, id: number, alias: string, 
   }
   return { saved: await getItem(session, id) };
 }
+
+/** The two Website-node aliases whose values live in CodeMirror files, not in the node (research §4). */
+export const SITE_FILE_ALIASES: Record<string, "default.css" | "client.css"> = {
+  defaultSiteStylesheet: "default.css",
+  siteStylesheet: "client.css",
+};
+
+/** The current value of one field, reading a Website node's stylesheets from their files. */
+export async function readField(
+  session: CmsSession,
+  item: { id: number; name: string; isDomain: boolean },
+  alias: string,
+): Promise<string> {
+  const file = item.isDomain ? SITE_FILE_ALIASES[alias] : undefined;
+  if (file) return getSiteFile(session, { id: item.id, name: item.name }, file);
+  return (await getItem(session, item.id)).fields[alias] ?? "";
+}

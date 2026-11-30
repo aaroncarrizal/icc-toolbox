@@ -79,7 +79,9 @@ Both live on the **Website** node (Kehoe: `kehoerv.builds.interactrv.com`, 52912
 
 **Other sensitive fields on the Website node:** `formsPdfUserPassword` (`Interact.PasswordField`) comes back as a `~!~…~!~` masked or encoded value. The editor posts back whatever `GetById` returned, so the replay does too: never log it, never write it into backups that might be committed, and don't change it.
 
-**Verification (FR-013):** after a CSS publish, `GetFileContents?suffix=default.css` must equal the pushed CSS (normalized). Then fetch the public `assets.interactcp.com/<dealer>/css/<domainId>_default.css` with a cache-busting query. If it hasn't updated within 30 s, report "published, but the public stylesheet hasn't refreshed yet" and exit 1. For head HTML, re-`GetById` and compare `pageHeadHtml`.
+**Verification (FR-013):** after a CSS publish, `GetFileContents?suffix=default.css` must equal the pushed CSS (normalized). Then fetch the public `assets.interactcp.com/<dealer>/css/<domainId>_default.css` with a cache-busting query. If it hasn't updated within **60 s**, report "published, but the public stylesheet hasn't refreshed yet" and exit 1, without a restore hint (the CMS already has the new CSS). For head HTML, re-`GetById` and compare `pageHeadHtml`, then check that every pushed head line without a `[#…]` shortcode is in the homepage `<head>` (shortcodes are expanded when the page renders).
+
+**Observed in the T031 live test (rvroofok, 2026-11-30):** the public file is served by CloudFront with `max-age=300`. A cache-busted fetch misses the cache, but the origin file took ~28 s and >30 s to update after two publishes, so the wait is 60 s; visitors without a cache-buster can see the old CSS for up to 5 more minutes. A Website-node save left every other field (90 of 91, both stylesheet files included) unchanged; `push` checks this itself after every write (`snapshotOthers`), and keeps safety copies of the stylesheet it isn't changing in `debug/cms-backup/safety/`, where `restore`'s "newest backup" never picks them.
 
 ## 5. Identity and the domain match
 

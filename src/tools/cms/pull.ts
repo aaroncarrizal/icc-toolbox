@@ -85,20 +85,22 @@ export async function collectItems(
     items.push({ kind, id: item.id, name, folder: folder.map((f) => f.trim()), fields: item.fields });
   }
 
-  if (pages === null) {
-    const node = await getItem(session, domain.id);
-    items.push({
-      kind: "domain",
-      id: domain.id,
-      name: domain.name,
-      folder: [],
-      fields: {
-        [DOMAIN_ALIASES.css]: await getSiteFile(session, domain, "default.css"),
-        [DOMAIN_ALIASES.head]: node.fields[DOMAIN_ALIASES.head] ?? "",
-      },
-    });
-  }
+  if (pages === null) items.push(await domainItem(session, domain, ["css", "head"]));
   return items;
+}
+
+/** The domain node with only its dealer CSS (read from default.css) and/or head HTML (`css pull`, `head pull`). */
+export async function domainItem(
+  session: CmsSession,
+  domain: TreeNode,
+  which: Array<"css" | "head">,
+): Promise<PullItem> {
+  const fields: Record<string, string> = {};
+  if (which.includes("css")) fields[DOMAIN_ALIASES.css] = await getSiteFile(session, domain, "default.css");
+  if (which.includes("head")) {
+    fields[DOMAIN_ALIASES.head] = (await getItem(session, domain.id)).fields[DOMAIN_ALIASES.head] ?? "";
+  }
+  return { kind: "domain", id: domain.id, name: domain.name, folder: [], fields };
 }
 
 function withNewline(text: string): string {

@@ -5,7 +5,7 @@ import { diff } from "./diff.ts";
 import { assertIdentity, readIdentity } from "./identity.ts";
 import { readMap } from "./map.ts";
 import { fail, info, readSiteConfig, summary } from "./output.ts";
-import { collectItems, pull } from "./pull.ts";
+import { collectItems, domainItem, pull } from "./pull.ts";
 import { pushFiles, requireMap, restore } from "./push.ts";
 import { CmsError, openCmsSession, type CmsSession } from "./session.ts";
 
@@ -140,17 +140,53 @@ program
   )
   .argument("<id>", "CMS item id")
   .argument("[backupFile]", "a specific backup file")
+  .option("--alias <alias>", "which field's backups to use (needed for the domain node, e.g. defaultSiteStylesheet)")
   .option("--yes", "actually publish (without it, nothing is written)")
   .option("--force", "restore even if the backup fails the pre-publish lint")
-  .action(async (id: string, backupFile: string | undefined, opts: { yes?: boolean; force?: boolean }) => {
-    if (!/^\d+$/.test(id)) fail(`"${id}" is not a CMS id`);
-    const config = readSiteConfig();
-    await withSession(async (session) => {
-      const map = await requireMap();
-      assertIdentity(await readIdentity(session, config.url), map);
-      await restore(session, config, map, Number(id), backupFile, { yes: !!opts.yes, force: !!opts.force });
-      summary();
+  .action(
+    async (id: string, backupFile: string | undefined, opts: { alias?: string; yes?: boolean; force?: boolean }) => {
+      if (!/^\d+$/.test(id)) fail(`"${id}" is not a CMS id`);
+      const config = readSiteConfig();
+      await withSession(async (session) => {
+        const map = await requireMap();
+        assertIdentity(await readIdentity(session, config.url), map);
+        await restore(session, config, map, Number(id), backupFile, {
+          yes: !!opts.yes,
+          force: !!opts.force,
+          alias: opts.alias,
+        });
+        summary();
+      });
+    },
+  );
+
+/** `css` → styles/home.css ↔ the dealer default.css; `head` → snippets/site/head.html ↔ the site head HTML. */
+for (const which of ["css", "head"] as const) {
+  const file = which === "css" ? "styles/home.css" : "snippets/site/head.html";
+  const what = which === "css" ? "the dealer stylesheet (default.css)" : "the site head HTML";
+  program
+    .command(which)
+    .description(`Pull or publish ${what} ↔ ${file}`)
+    .argument("<action>", "pull | push")
+    .option("--yes", "push: actually publish (without it, nothing is written)")
+    .option("--force", "pull: overwrite local changes; push: publish even if the CMS changed since the last pull")
+    .action(async (action: string, opts: { yes?: boolean; force?: boolean }) => {
+      if (action !== "pull" && action !== "push") fail(`usage: ${which} pull | ${which} push [--yes] [--force]`);
+      const config = readSiteConfig();
+      await withSession(async (session) => {
+        const id = await readIdentity(session, config.url);
+        const map = await readMap();
+        const domain = assertIdentity(id, map);
+        if (action === "pull") {
+          const item = await domainItem(session, domain, [which]);
+          await pull([item], { account: id.account, domain: { id: domain.id, name: domain.name } }, { force: !!opts.force });
+        } else {
+          if (!map?.files[file]) fail(`${file} isn't mapped yet — run \`npm run cms -- ${which} pull\` first`);
+          await pushFiles(session, config, map, [file], { yes: !!opts.yes, force: !!opts.force, domain: true });
+        }
+        summary();
+      });
     });
-  });
+}
 
 await program.parseAsync(process.argv);
