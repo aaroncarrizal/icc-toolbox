@@ -400,7 +400,7 @@ npm run cms -- --help
 | No overwriting others' edits | An item changed in the CMS since your last `pull` is refused (`--force` overrides). |
 | Known pitfalls refused | An image rotator item without a numeric `assetId`, a `<div>`/`<p>`/… inside a link, an empty stylesheet. |
 | Backup first | The old content goes to `debug/cms-backup/` before every write. |
-| Checked after | The item is re-read, nothing else on it may have changed, and the homepage and `/contact-us` must render without a macro error. `css push` also waits up to 60 s for the public stylesheet to update. |
+| Checked after | The item is re-read, nothing else on it may have changed, and the homepage and `/contact-us` (if the site has it) must render without a macro error. `css push` also waits up to 60 s for the public stylesheet to update. |
 | Exit code | `1` if anything was refused or failed, otherwise `0`. |
 
 New snippets and pages are still created in the CMS by hand; run `pull` afterwards to map them.

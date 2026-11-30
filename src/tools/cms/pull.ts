@@ -125,10 +125,31 @@ export async function pull(
     files: {},
   };
 
+  // Work out every target path first. Two (item, field) pairs on one path — compared case-insensitively, since
+  // Windows file names are — would overwrite each other and leave the map pointing at only one of them, so
+  // neither is written (e.g. snippets `Hero` and `hero`, or a snippet folder called `pages`).
+  const targets: Array<{ item: PullItem; alias: string; value: string; file: string }> = [];
   for (const item of items) {
     for (const [alias, value] of Object.entries(item.fields)) {
       const file = fileFor(item.kind, item.folder, item.name, alias, DOMAIN_ALIASES);
-      if (!file) continue;
+      if (file) targets.push({ item, alias, value, file });
+    }
+  }
+  const byPath = new Map<string, typeof targets>();
+  for (const t of targets) byPath.set(t.file.toLowerCase(), [...(byPath.get(t.file.toLowerCase()) ?? []), t]);
+
+  for (const { item, alias, value, file } of targets) {
+    {
+      const clash = byPath.get(file.toLowerCase())!;
+      if (clash.length > 1) {
+        const others = clash.filter((c) => c.item.id !== item.id || c.alias !== alias);
+        line(
+          "failed",
+          file,
+          `${item.name} (${item.id}) ${alias} maps to the same file as ${others.map((c) => `${c.item.name} (${c.item.id}) ${c.alias}`).join(", ")} — rename one in the CMS`,
+        );
+        continue;
+      }
       const entry = map.files[file];
       if (value.trim() === "" && !alwaysWritten(item.kind, alias, DOMAIN_ALIASES) && !entry) continue;
 

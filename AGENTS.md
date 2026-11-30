@@ -108,8 +108,9 @@ Every write (`push`, `css push`, `head push`, `restore`):
 - rechecks the impersonated account and domain, and refuses an item changed in the CMS since the last pull (`remote`/`both`) unless `--force`;
 - refuses known pitfalls before writing: an `ImageRotator` `assetId` that isn't a number, a block element inside `<a>`, an empty dealer stylesheet;
 - backs up the current value to `debug/cms-backup/<id>-<alias>-<time>.<ext>` (git-ignored). Domain-node saves also keep safety copies of the other stylesheet in `debug/cms-backup/safety/`, which `restore` never picks by default;
-- after publishing: re-reads the item (same content, same `UMBRACO_MACRO` count), checks that no other field changed, fetches the homepage and `/contact-us` (plus the page itself) for `An error occurred while rendering the macro`, and for `css push` waits up to 60 s for the public `<id>_default.css` to serve the new CSS (CloudFront caches it for 5 more minutes for visitors);
-- on failure prints `failed … (restore: npm run cms -- restore <id> --yes)` and exits 1. `restore` backs up what it replaces, so running it twice undoes the first restore; the domain node needs `--alias defaultSiteStylesheet` or `--alias pageHeadHtml`.
+- after publishing: re-reads the item (same content, same `UMBRACO_MACRO` count), checks that no other field changed, fetches the homepage and `/contact-us` (a 404 there is skipped: new builds may not have it) plus the page itself, for `An error occurred while rendering the macro`, and for `css push` waits up to 60 s for the public `<id>_default.css` to serve the new CSS (CloudFront caches it for 5 more minutes for visitors);
+- updates `snippets/.cms-map.json` as soon as the re-read matches, so a later check failing doesn't make the next push look like a remote change;
+- on failure prints `failed …` and exits 1. The line adds `(restore: npm run cms -- restore <id> --yes)` only when the CMS may have changed; a failure before the save says `nothing was published`, and CDN lag gets no restore hint. `restore` backs up what it replaces, so running it twice undoes the first restore; the domain node needs `--alias defaultSiteStylesheet` or `--alias pageHeadHtml`.
 
 Gotchas:
 

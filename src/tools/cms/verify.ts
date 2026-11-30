@@ -62,6 +62,7 @@ async function fetchHome(config: SiteConfig): Promise<string> {
 /**
  * Fetch the rendered homepage, /contact-us and any extra paths, and fail on a macro rendering error (FR-010).
  * Basic Auth is sent only to the site's own origin; redirects to another origin drop it (fetch spec).
+ * A new build may not have /contact-us yet, so a 404 there is skipped; the homepage and a pushed page must load.
  */
 export async function verifyRender(config: SiteConfig, extraPaths: string[] = []): Promise<string | null> {
   const origin = new URL(config.url).origin;
@@ -72,6 +73,7 @@ export async function verifyRender(config: SiteConfig, extraPaths: string[] = []
     } catch (err) {
       return `${path} could not be fetched (${(err as Error).message})`;
     }
+    if (res.status === 404 && path === "/contact-us") continue;
     if (!res.ok) return `${path} returned ${res.status}`;
     if ((await res.text()).includes(MACRO_ERROR)) return `${path} shows "${MACRO_ERROR}"`;
   }

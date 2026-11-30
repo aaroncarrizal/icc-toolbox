@@ -33,7 +33,7 @@ Use `npm run cms` (see **CMS Sync** in AGENTS.md). It reads through the user's o
 
 `styles/home.css` **is** the dealer's `<id>_default.css` (domain node → **CSS** tab), pulled in step 1. The site head HTML, where Google Fonts links go, is `snippets/site/head.html` (domain node → **Developer** tab).
 
-- Turn the live copy off while you work, either with `npm run css -- off "*assets.interactcp.com/<dealer>/css/*"` (state file only) or with `stripPatterns` in the config. Otherwise the old rules keep overriding yours.
+- Turn the live copy off while you work with `npm run css -- off "*assets.interactcp.com/<dealer>/css/*"` (state file only, undone with `css -- on` or `css -- reset`). Otherwise the old rules keep overriding yours. Avoid `stripPatterns` for this: it becomes the config default, so `css -- reset` would keep the live copy off.
 - Watch for a site that links a typo'd file name such as `home..css` (check the homepage's `<link>` tags).
 
 ## 3. Read the mockup
@@ -62,7 +62,8 @@ When the user gives an image folder: `npm run img:png -- <folder>` (only if JPG/
 - CMS-safe markup: no block elements inside `<a>` (use `span`); full CDN image URLs; shortcodes for dealer data; `title` attributes on logos, phone links and directions links.
 - **Types bar:** follow the `types-bar-product-links` memory: `/product/<slug>`, `/product/<slug>/new`, `/product/<slug>/used`. Check each slug's page `<title>`.
 - A section that has no snippet needs a new node. Ask the user to create it in the CMS, or give them the markup.
-- Show the user the changes and the open questions (missing IDs, hardcoded values like a fax number). Don't commit yet unless they ask.
+- **Preview every rewritten snippet on the page before it goes near the CMS** (constitution: HTML is previewed with `dbg replace`/`dbg inner` first): `npm run dbg -- replace "<section selector>" @snippets/<path>.html` (or `inner`), then `crop "<section>" --at 375,1600` and `errors`. Macro holders don't render in a preview, so check the nested snippets in their own sections. `dbg restore` when done.
+- Show the user the changes, the previews and the open questions (missing IDs, hardcoded values like a fax number). Don't commit yet unless they ask.
 
 ## 6. Publish the HTML to the CMS (needs a yes)
 
@@ -95,5 +96,5 @@ If `npm run cms` can't run, hand the user the markup to paste into the CMS. Don'
   - what changed in which layer (Fix Priority)
   - the estimated values (anything you couldn't read from the mockup)
   - CMS work still open for them (new nodes, media-picker items)
-- **Publish the CSS** when the user says it's ready: `npm run cms -- css push` (preview), then `--yes` after a yes. It waits up to 60 s for the public `<id>_default.css` to serve the new CSS. A "hasn't refreshed yet" failure means the CMS already has it and the CDN is slow, so don't restore. Then turn the live copy back on (`npm run css -- reset`) and check the site with nothing injected.
+- **Publish the CSS** when the user says it's ready: `npm run cms -- css push` (preview), then `--yes` after a yes. It waits up to 60 s for the public `<id>_default.css` to serve the new CSS. A "hasn't refreshed yet" failure means the CMS already has it and the CDN is slow, so don't restore. Then turn the live copy back on and your local copy off (`npm run css -- on "*assets.interactcp.com/<dealer>/css/*"`, `npm run css -- off home.css`; if you did use `stripPatterns`, remove the pattern from `.cssinjector.json` first) and check the site as visitors see it. `npm run css -- reset` puts your local copy back on.
 - Commit when the user asks: `feat: style <site> homepage from mockup`.

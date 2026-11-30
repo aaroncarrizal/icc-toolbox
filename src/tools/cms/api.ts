@@ -13,8 +13,10 @@ export interface CmsItem {
   parentId: number;
   /** The `_umb_template` value, sent back as `templateAlias` on save (research §3). */
   templateAlias: string;
-  /** Every editable (non-`_umb_`) property, as a string. */
+  /** Every editable (non-`_umb_`) property, as a string (for comparing and writing files). */
   fields: Record<string, string>;
+  /** The same properties exactly as GetById returned them (objects, numbers, null): what a save sends back. */
+  raw: Record<string, unknown>;
 }
 
 /** Umbraco prefixes JSON with `)]}',` to block JSON hijacking. */
@@ -45,6 +47,7 @@ export async function getItem(session: CmsSession, id: number): Promise<CmsItem>
     tabs: Array<{ properties: Array<{ alias: string; value: unknown }> }>;
   }>(session, `/rebraco/Content/GetById?id=${id}`);
   const fields: Record<string, string> = {};
+  const values: Record<string, unknown> = {};
   let templateAlias = "";
   for (const tab of raw.tabs ?? []) {
     for (const p of tab.properties ?? []) {
@@ -52,6 +55,7 @@ export async function getItem(session: CmsSession, id: number): Promise<CmsItem>
       if (p.alias === "_umb_template") templateAlias = value;
       if (p.alias.startsWith("_umb_")) continue;
       fields[p.alias] = value;
+      values[p.alias] = p.value;
     }
   }
   return {
@@ -61,6 +65,7 @@ export async function getItem(session: CmsSession, id: number): Promise<CmsItem>
     parentId: Number(raw.parentId),
     templateAlias,
     fields,
+    raw: values,
   };
 }
 
@@ -131,7 +136,8 @@ export interface SaveResult {
 export async function saveField(session: CmsSession, id: number, alias: string, text: string): Promise<SaveResult> {
   const item = await getItem(session, id);
   if (!(alias in item.fields)) throw new CmsError(`${item.name} (${id}) has no field "${alias}"`);
-  const fields = { ...item.fields };
+  // Every untouched property goes back exactly as GetById returned it (objects stay objects, null stays null).
+  const fields: Record<string, unknown> = { ...item.raw };
   if (item.contentTypeAlias === "Website") {
     const domain = { id: item.id, name: item.name };
     const [def, client] = await Promise.all([

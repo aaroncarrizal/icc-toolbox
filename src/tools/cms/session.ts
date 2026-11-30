@@ -33,26 +33,39 @@ export async function openCmsSession(): Promise<CmsSession> {
   const cdp = await Cdp.connect(wsUrlFor(target));
   const session: CmsSession = { cdp, close: () => cdp.close() };
 
-  const where = await cdp.evaluate(() => location.href);
-  if (!String(where).startsWith("https://www.interactcp.com/manage/Site")) {
-    await cdp.send("Page.navigate", { url: CMS_SITE_URL });
-    await sleep(1500);
+  // A tab just opened with /json/new may still be on about:blank; navigating it again is harmless.
+  let where = "";
+  try {
+    where = String(await cdp.evaluate(() => location.href));
+  } catch {
+    /* mid-navigation: the loop below waits it out */
   }
+  if (!where.startsWith(CMS_SITE_URL)) await cdp.send("Page.navigate", { url: CMS_SITE_URL });
 
-  const deadline = Date.now() + 15_000;
+  // Only the login page (auth.interactcp.com) or a password field means "signed out". Anything else
+  // (about:blank, the page still committing, the iframe not there yet) is "still loading" until the deadline.
+  const deadline = Date.now() + 20_000;
+  let lastHref = "";
   while (Date.now() < deadline) {
-    const state = await cdp.evaluate(() => {
-      const login = !!document.querySelector('input[type="password"]');
-      const frame = document.querySelector("iframe") as HTMLIFrameElement | null;
-      let ready = false;
-      try {
-        ready = !!(frame && frame.contentWindow && frame.contentWindow.location.pathname.startsWith("/rebraco"));
-      } catch {
-        ready = false;
-      }
-      return { login, ready, href: location.href };
-    });
-    if (state.login || !String(state.href).includes("/manage")) {
+    let state: { login: boolean; ready: boolean; href: string; host: string };
+    try {
+      state = await cdp.evaluate(() => {
+        const login = !!document.querySelector('input[type="password"]');
+        const frame = document.querySelector("iframe") as HTMLIFrameElement | null;
+        let ready = false;
+        try {
+          ready = !!(frame && frame.contentWindow && frame.contentWindow.location.pathname.startsWith("/rebraco"));
+        } catch {
+          ready = false;
+        }
+        return { login, ready, href: location.href, host: location.host };
+      });
+    } catch {
+      await sleep(500); // "Execution context was destroyed": the page navigated under us
+      continue;
+    }
+    lastHref = state.href;
+    if (state.login || state.host === "auth.interactcp.com") {
       session.close();
       throw new CmsError(NOT_SIGNED_IN);
     }
@@ -60,7 +73,10 @@ export async function openCmsSession(): Promise<CmsSession> {
     await sleep(500);
   }
   session.close();
-  throw new CmsError("the CMS editor did not load within 15 s");
+  if (!lastHref.startsWith(`${CMS_ORIGIN}/manage`)) {
+    throw new CmsError(`the CMS didn't load within 20 s (tab is on ${lastHref || "a blank page"}) — check that you're signed in`);
+  }
+  throw new CmsError("the CMS editor did not load within 20 s");
 }
 
 export interface FetchResult {

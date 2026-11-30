@@ -48,7 +48,13 @@ export async function diff(session: CmsSession, map: SiteMap, files: string[], o
     if (!entry) return { file, state: "unmapped" as const };
     const cms = await read(file);
     const local = existsSync(file) ? await readFile(file, "utf8") : null;
-    const state = syncState(local === null ? null : fingerprint(local), fingerprint(cms), entry.hash);
+    // A mapped file that's gone is a local change (syncState alone would call it "unchanged").
+    const state =
+      local === null
+        ? fingerprint(cms) === entry.hash
+          ? ("local" as const)
+          : ("both" as const)
+        : syncState(fingerprint(local), fingerprint(cms), entry.hash);
     return { file, state, cms, local, entry };
   });
   for (const r of results) {
@@ -56,8 +62,9 @@ export async function diff(session: CmsSession, map: SiteMap, files: string[], o
       line("unmapped", r.file, "not in snippets/.cms-map.json (run `cms pull`)");
       continue;
     }
-    const detail = r.local === null ? "deleted locally" : `${r.entry.name} (${r.entry.id}) ${r.entry.alias}`;
+    const id = `${r.entry.name} (${r.entry.id}) ${r.entry.alias}`;
+    const detail = r.local === null ? `deleted locally (${id}); \`cms pull\` brings it back` : id;
     line(LABEL[r.state], r.file, r.state === "unchanged" ? "" : detail);
-    if (opts.show && r.state !== "unchanged") for (const l of simpleDiff(r.cms, r.local ?? "")) console.log(l);
+    if (opts.show && r.state !== "unchanged" && r.local !== null) for (const l of simpleDiff(r.cms, r.local)) console.log(l);
   }
 }

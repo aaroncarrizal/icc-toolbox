@@ -47,46 +47,73 @@ function pagePaths(t: Target): string[] {
 }
 
 /**
- * The write half shared by push and restore: identity recheck, backups, save, re-read, a check that no other
- * field changed, render check, the CSS/head public checks, map update. Returns the failure reason, or null.
+ * What a write did. `saved` says how far it got, which decides whether a restore makes sense:
+ * "no" (failed before the save: nothing changed in the CMS), "maybe" (the save request itself failed),
+ * "yes" (the CMS has new content; a later check failed). `stop` = identity problem: don't try more files.
  */
-async function write(
-  session: CmsSession,
-  config: SiteConfig,
-  map: SiteMap,
-  t: Target,
-  text: string,
-): Promise<string | null> {
-  assertIdentity(await readIdentity(session, config.url), map);
-  const current = await readField(session, t, t.alias);
-  const others = await snapshotOthers(session, t, t.alias);
-  const backup = await writeBackup(t.id, t.alias, current);
-  // A Website-node save rewrites both stylesheet files: keep a copy of the one we aren't changing too.
-  if (t.isDomain) {
-    for (const a of Object.keys(SITE_FILE_ALIASES)) if (a !== t.alias) await writeBackup(t.id, a, others[a] ?? "", true);
+type WriteResult = { ok: true } | { ok: false; reason: string; saved: "no" | "maybe" | "yes"; stop?: boolean };
+
+function isIdentityError(err: unknown): boolean {
+  return err instanceof CmsError && /impersonating|no domain|differs from the map/.test(err.message);
+}
+
+/**
+ * The write half shared by push and restore: identity recheck, backups, save, re-read (then the map is
+ * updated, since the CMS now holds `text`), a check that no other field changed, render check, the CSS/head
+ * public checks. Never throws.
+ */
+async function write(session: CmsSession, config: SiteConfig, map: SiteMap, t: Target, text: string): Promise<WriteResult> {
+  let others: Record<string, string>;
+  let backup: string;
+  try {
+    assertIdentity(await readIdentity(session, config.url), map);
+    const current = await readField(session, t, t.alias);
+    others = await snapshotOthers(session, t, t.alias);
+    backup = await writeBackup(t.id, t.alias, current);
+    // A Website-node save rewrites both stylesheet files: keep a copy of the one we aren't changing too.
+    if (t.isDomain) {
+      for (const a of Object.keys(SITE_FILE_ALIASES)) if (a !== t.alias) await writeBackup(t.id, a, others[a] ?? "", true);
+    }
+  } catch (err) {
+    return { ok: false, reason: `${(err as Error).message} (nothing was published)`, saved: "no", stop: isIdentityError(err) };
   }
   try {
     await saveField(session, t.id, t.alias, text);
   } catch (err) {
-    return `${(err as Error).message} (backup: ${backup})`;
+    return { ok: false, reason: `${(err as Error).message} (backup: ${backup})`, saved: "maybe" };
   }
-  const bad =
-    (await verifyItem(session, t, t.alias, text)) ??
-    compareOthers(others, await snapshotOthers(session, t, t.alias)) ??
-    (await verifyRender(config, pagePaths(t))) ??
-    (t.isDomain && t.alias === DOMAIN_ALIASES.css ? await verifyPublicCss(config, t.id, text) : null) ??
-    (t.isDomain && t.alias === DOMAIN_ALIASES.head ? await verifyHead(config, text) : null);
-  if (bad) return bad;
-  if (t.file) {
-    map.files[t.file] = { id: t.id, name: t.name, alias: t.alias, hash: fingerprint(text) };
-    await writeMap(map);
+  try {
+    const mismatch = await verifyItem(session, t, t.alias, text);
+    if (mismatch) return { ok: false, reason: mismatch, saved: "yes" };
+    // The CMS holds exactly what we pushed: record it now, so a later check failing (e.g. CDN lag) doesn't
+    // leave the map stale and make the next push look like a remote change.
+    if (t.file) {
+      map.files[t.file] = { id: t.id, name: t.name, alias: t.alias, hash: fingerprint(text) };
+      await writeMap(map);
+    }
+    const bad =
+      compareOthers(others, await snapshotOthers(session, t, t.alias)) ??
+      (await verifyRender(config, pagePaths(t))) ??
+      (t.isDomain && t.alias === DOMAIN_ALIASES.css ? await verifyPublicCss(config, t.id, text) : null) ??
+      (t.isDomain && t.alias === DOMAIN_ALIASES.head ? await verifyHead(config, text) : null);
+    return bad ? { ok: false, reason: bad, saved: "yes" } : { ok: true };
+  } catch (err) {
+    return { ok: false, reason: `published, but a check couldn't run: ${(err as Error).message}`, saved: "yes" };
   }
-  return null;
 }
 
 function restoreHint(t: Target): string {
   const alias = t.isDomain ? ` --alias ${t.alias}` : "";
   return `(restore: npm run cms -- restore ${t.id}${alias} --yes)`;
+}
+
+/**
+ * Print a failed write. The restore hint only appears when the CMS may have changed, and not for CDN lag
+ * (the CMS already has the right content there).
+ */
+function reportFailure(item: string, t: Target, r: Extract<WriteResult, { ok: false }>): void {
+  const hint = r.saved !== "no" && !r.reason.startsWith("published, but the public stylesheet");
+  line("failed", item, hint ? `${r.reason}  ${restoreHint(t)}` : r.reason);
 }
 
 /**
@@ -145,13 +172,12 @@ export async function pushFiles(
       continue;
     }
     const started = Date.now();
-    try {
-      const bad = await write(session, config, map, t, local);
-      if (bad) line("failed", file, bad.startsWith("published, but") ? bad : `${bad}  ${restoreHint(t)}`);
-      else line("pushed", file, `${label(t)}  ${((Date.now() - started) / 1000).toFixed(1)} s`);
-    } catch (err) {
-      line("failed", file, `${(err as Error).message}  ${restoreHint(t)}`);
-      if (err instanceof CmsError && /impersonating|no domain|differs from the map/.test(err.message)) return;
+    const r = await write(session, config, map, t, local);
+    if (r.ok) {
+      line("pushed", file, `${label(t)}  ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    } else {
+      reportFailure(file, t, r);
+      if (r.stop) return;
     }
   }
 }
@@ -206,9 +232,9 @@ export async function restore(
     line("would-push", file, `${label(t)}  ${changeSummary(cms, text)}`);
     return;
   }
-  const bad = await write(session, config, map, t, text);
-  if (bad) line("failed", file, bad.startsWith("published, but") ? bad : `${bad}  ${restoreHint(t)}`);
-  else line("restored", file, label(t));
+  const r = await write(session, config, map, t, text);
+  if (r.ok) line("restored", file, label(t));
+  else reportFailure(file, t, r);
 }
 
 export async function requireMap(): Promise<SiteMap> {

@@ -3,7 +3,7 @@
 import { Command } from "commander";
 import { resolve } from "node:path";
 import fg from "fast-glob";
-import { Cdp, pickSitePage, wsUrlFor } from "../../shared/cdp.ts";
+import { Cdp, isOnSite, wsUrlFor } from "../../shared/cdp.ts";
 import { launchChrome, getOrCreatePage } from "./chrome.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { readSources } from "./sources.ts";
@@ -101,7 +101,7 @@ program
     }
 
     // Navigate only if this tab isn't already on the site (a reused Chrome may already be there).
-    const alreadyOnSite = pickSitePage([target], config.url) !== undefined;
+    const alreadyOnSite = isOnSite(target, config.url);
     if (!alreadyOnSite) {
       await cdp.send("Page.navigate", { url: config.url });
     }
