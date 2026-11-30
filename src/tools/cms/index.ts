@@ -39,6 +39,10 @@ program
     await withSession(async (session) => {
       const id = await readIdentity(session, config.url);
       info("account", id.account);
+      // The agency account (not impersonating anyone) lists every dealer as a "domain": don't print them all.
+      if (id.domains.length > 15 && !id.match) {
+        fail(`"${id.account}" has ${id.domains.length} sites — not impersonating a dealer? Switch to the dealer that owns ${id.host}`);
+      }
       for (const d of id.domains) {
         const mark = id.match && d.id === id.match.id ? "  ← matches .cssinjector.json" : "";
         info("domain", `${d.name} (${d.id})${mark}`);
@@ -130,7 +134,10 @@ program
 
 program
   .command("restore")
-  .description("Publish a backup from debug/cms-backup/ (default: the newest for <id>) back to its item")
+  .description(
+    "Publish a backup from debug/cms-backup/ (default: the newest for <id>) back to its item.\n" +
+      "Restore itself backs up what it replaces, so running it twice undoes the first restore.",
+  )
   .argument("<id>", "CMS item id")
   .argument("[backupFile]", "a specific backup file")
   .option("--yes", "actually publish (without it, nothing is written)")

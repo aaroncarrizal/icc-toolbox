@@ -126,7 +126,7 @@ description: "Task list for the CMS sync tool"
   - On any failure: `failed  <file>  <reason>  (restore: npm run cms -- restore <id> --yes)` and exit code 1.
 - [x] T026 [US2] Add `restore <id> [backupFile] [--yes]` in `src/tools/cms/push.ts`: pick the newest backup (or the given file), then go through the same preview, `--yes`, backup-of-current, save and verify steps; update the map hash for the file mapped to that id (FR-012)
 - [x] T027 [US2] Wire `push <file…>`, `push page <name…>` and `restore` in `src/tools/cms/index.ts` with `--yes` and `--force`
-- [ ] T028 [US2] **With the user's approval:** run quickstart #7–#11 on **RV Roof and Repair** (`rvroofok.builds.interactrv.com`, branch `rv-roof-and-repair`; NOT Kehoe, which is in QA) from a scratch worktree, leaving the site exactly as before using `snippets/social-icons.html` and a test rotator copy (time #8: < 15 s, SC-002), restoring every change at the end. Commit as `feat: add cms push and restore with backups and verification`
+- [x] T028 [US2] **With the user's approval:** run quickstart #7–#11 on **RV Roof and Repair** (`rvroofok.builds.interactrv.com`, branch `rv-roof-and-repair`; NOT Kehoe, which is in QA) from a scratch worktree, leaving the site exactly as before using `snippets/social-icons.html` and a test rotator copy (time #8: < 15 s, SC-002), restoring every change at the end. Commit as `feat: add cms push and restore with backups and verification`
 
 **Checkpoint**: builds can publish HTML with one safe command.
 
