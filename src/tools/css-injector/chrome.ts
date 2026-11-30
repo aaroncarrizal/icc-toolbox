@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CDP_HTTP, CDP_PORT, isChromeUp, listPages, pickSitePage, type PageTarget } from "./cdp.ts";
+import { CDP_HTTP, CDP_PORT, isChromeUp, isCmsPage, listPages, pickSitePage, type PageTarget } from "../../shared/cdp.ts";
 
 export function findChrome(configured: string): string {
   if (configured) {
@@ -56,7 +56,7 @@ export async function launchChrome(chromePath: string, headless: boolean): Promi
 /** The site tab if one is open, else any page tab, else a new blank tab. */
 export async function getOrCreatePage(siteUrl: string): Promise<PageTarget> {
   const pages = await listPages();
-  const existing = pickSitePage(pages, siteUrl) ?? pages[0];
+  const existing = pickSitePage(pages, siteUrl) ?? pages.find((p) => !isCmsPage(p));
   if (existing) return existing;
   const res = await fetch(`${CDP_HTTP}/json/new?about:blank`, { method: "PUT" });
   return (await res.json()) as PageTarget;

@@ -1,4 +1,4 @@
-import type { Cdp } from "./cdp.ts";
+import type { Cdp } from "../../shared/cdp.ts";
 import type { State, Viewport } from "./state.ts";
 import type { Source } from "./sources.ts";
 import { runtimeSource } from "./page-runtime.ts";

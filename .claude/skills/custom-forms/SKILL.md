@@ -9,7 +9,7 @@ Sources: the internal "IRVFED – Form Configuration Fields" page (marked "still
 
 **Always build from a working form**: one already on the same site, or default form markup the user provides. Don't retype field markup from memory: the validation attributes and regexes have to be exact.
 
-Forms live in the CMS. This tool never edits the CMS. Build or change the markup, preview it live with `dbg replace` / `dbg inner`, then hand the user the final HTML to paste in. This is the **HTML** layer of Fix Priority in AGENTS.md.
+Forms live in the CMS. Nothing edits the CMS outside `npm run cms`, and that needs the user's approval. Build or change the markup, preview it live with `dbg replace` / `dbg inner`, then hand the user the final HTML to paste in, or, if the form is in a snippet or page that `npm run cms -- pull` mapped, publish it with `npm run cms -- push <file>` (preview, then `--yes` after they agree). This is the **HTML** layer of Fix Priority in AGENTS.md.
 
 ## How forms are configured
 

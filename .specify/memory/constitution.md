@@ -65,8 +65,20 @@ Rationale: one maintainer, small tools — fewer moving parts means faster fixes
 - All CSS changes MUST go at the end of `styles/home.css`, start with the standard section
   comment, contain no other comments, no `@import`, use the brand color variables, keep selectors
   scoped to their section, and never underline links on hover unless asked.
-- HTML changes are previewed with `dbg replace`/`dbg inner` and handed to the user; the toolbox
-  never edits the CMS directly.
+- HTML changes are previewed with `dbg replace`/`dbg inner` before they reach the CMS.
+- The toolbox writes to the CMS ONLY through `npm run cms`, and every write MUST:
+  - require the explicit `--yes` flag (without it the command only previews);
+  - confirm the impersonated dealer, the domain and the target item match the dealer branch's
+    configured site, and refuse items changed in the CMS since the last pull unless forced;
+  - save a backup of the item's previous content first, and verify the item and the rendered
+    pages after writing.
+- Agents MUST get the user's approval in the conversation before running any `npm run cms` write.
+  No other code path (browser automation, ad-hoc scripts) may write to the CMS. Without the tool,
+  hand the markup to the user instead.
+
+Rationale: publishing by hand cost about an hour per build. Writes are allowed only behind the
+safeguards above, so a wrong dealer, a stale copy or a broken macro is caught before or right
+after the change, and can be undone.
 
 ## Development Workflow
 
@@ -101,4 +113,4 @@ Complexity Tracking section.
 - Runtime development guidance lives in `AGENTS.md`; where the two conflict, this constitution
   wins and AGENTS.md MUST be corrected.
 
-**Version**: 1.2.0 | **Ratified**: 2026-10-05 | **Last Amended**: 2026-10-05
+**Version**: 1.3.0 | **Ratified**: 2026-10-05 | **Last Amended**: 2026-11-24

@@ -12,6 +12,7 @@ icc-toolbox is a single npm package holding several small CLI tools that speed u
 | px unit converters | `src/tools/units/` | `clamp`, `vw`, `vh` |
 | Image format converter | `src/tools/image-convert/` | `img:png` |
 | Image compressor | `src/tools/image-compress/` | `img:compress` |
+| CMS sync | `src/tools/cms/` | `cms` |
 
 The main tool, the CSS injector, launches the system's Google Chrome with a dedicated debugging profile, injects local CSS files into a target site's page at document start (before the page's own content paints, so there's no flash of unstyled content), and hot-reloads whenever a CSS file changes on disk. Each local file gets its own `<style>` tag, and both local files and the site's own `<link>` stylesheets can be switched on and off live while the page is open. All of this — the injector, the source toggling and the debug CLI — talks to Chrome only through the **page-level** Chrome DevTools Protocol (CDP): every connection is opened directly to one page's own websocket, never to the browser-level websocket. That's deliberate — see **Rules for working on this tool** below.
 
@@ -25,6 +26,7 @@ The main tool, the CSS injector, launches the system's Google Chrome with a dedi
 | `npm run clamp -- <px>` / `npm run vw -- <px>` / `npm run vh -- <px>` | Convert a pixel size to a `clamp()`/`vw`/`vh` value against a 1920×1080 base |
 | `npm run img:png -- <folder> [--force]` | Convert every `.jpg`/`.jpeg`/`.webp` directly in `<folder>` to PNG, into `<folder>/png/` |
 | `npm run img:compress -- <folder> [--force] [--max <size>] [--max-width <px>]` | Compress every `.jpg`/`.jpeg`/`.webp`/`.png` directly in `<folder>` to ≤ 1 MB (same format), into `<folder>/compressed/` |
+| `npm run cms -- <command>` | Pull the dealer's CMS snippets, pages, CSS and head HTML into the repo, diff them, and (with `--yes`, after the user approves) publish local changes back, with backups and verification |
 | `npm run build` | Build with Vite |
 | `npm run typecheck` | TypeScript type checking |
 | `npm start` | Run the built version |
@@ -33,12 +35,13 @@ The main tool, the CSS injector, launches the system's Google Chrome with a dedi
 
 ```
 src/
-├── shared/            # code used by 2+ tools (image-files.ts: list images in a folder)
+├── shared/            # code used by 2+ tools (cdp.ts: page-level CDP client; image-files.ts: list images)
 └── tools/
     ├── css-injector/   # injector, `css` and `dbg` CLIs
     ├── units/          # clamp / vw / vh converters
     ├── image-convert/  # jpg/jpeg/webp → png (img:png)
-    └── image-compress/ # images → ≤ 1 MB, same format (img:compress)
+    ├── image-compress/ # images → ≤ 1 MB, same format (img:compress)
+    └── cms/            # CMS pull / diff / push / restore (cms)
 ```
 
 - **One folder per tool**, `src/tools/<name>/` (kebab-case), with its own entry point(s), its own config file if it needs one, and its own section in this file.
@@ -81,12 +84,46 @@ Shrinks images for upload to a dealer site. `npm run img:compress -- <folder>` p
 - Up to 4 files are processed at once (the JPEG encoder is single-threaded); output lines still print in name order. 50 camera-sized photos ≈ 25 s.
 - Never put test or dealer images in the repo.
 
+## CMS Sync (`npm run cms`)
+
+Reads and publishes the dealer's CMS content (Umbraco under `/rebraco`) through the user's own signed-in CMS tab in the injector's debug Chrome. Run it from the dealer branch's repo root: it reads `.cssinjector.json` and keeps `snippets/.cms-map.json` (committed), which records each file's CMS id, field and last-pulled fingerprint.
+
+**One-time setup per session:** `npm run dev` is running; in its debug Chrome, open `https://www.interactcp.com/manage` in a **new tab** (never the injector's own tab: it injects the dealer CSS into whatever that tab shows), sign in, and impersonate the dealer. The user signs in; never type a password. Impersonation is session-wide: check it, and say so before switching it.
+
+| Command | Does |
+|---|---|
+| `whoami` | The impersonated account, its domains, and which one matches `.cssinjector.json`. Exit 1 on no match. |
+| `tree [--depth n]` | The matched domain's pages and snippet folders with their ids |
+| `pull [--force]` | Every snippet (folders kept) → `snippets/<path>/<name>.html` (+ `-footer-scripts.html`), the homepage → `snippets/pages/home.html`, the dealer CSS → `styles/home.css`, the head HTML → `snippets/site/head.html`. Files with local changes are `skipped` unless `--force`. |
+| `pull page <name…>` | Only those pages → `snippets/pages/<name>.html` |
+| `diff [file…] [--show]` | `same` / `local` / `remote` / `both` / `unmapped` per file; `--show` prints the changed lines |
+| `push <file…>` / `push page <name…>` | Preview (`would-push … +N/-M lines`). With `--yes`: publish (see below). |
+| `css pull` / `css push` | `styles/home.css` ↔ the domain node's `default.css` |
+| `head pull` / `head push` | `snippets/site/head.html` ↔ the domain node's head HTML (Developer tab) |
+| `restore <id> [backupFile] [--alias a]` | Publish a backup (default: the newest for that id) back, with the same checks |
+
+Every write (`push`, `css push`, `head push`, `restore`):
+
+- **needs `--yes`, and the user's approval in this conversation first.** Run it without `--yes`, show the user the preview, ask, then run it again with `--yes`.
+- rechecks the impersonated account and domain, and refuses an item changed in the CMS since the last pull (`remote`/`both`) unless `--force`;
+- refuses known pitfalls before writing: an `ImageRotator` `assetId` that isn't a number, a block element inside `<a>`, an empty dealer stylesheet;
+- backs up the current value to `debug/cms-backup/<id>-<alias>-<time>.<ext>` (git-ignored). Domain-node saves also keep safety copies of the other stylesheet in `debug/cms-backup/safety/`, which `restore` never picks by default;
+- after publishing: re-reads the item (same content, same `UMBRACO_MACRO` count), checks that no other field changed, fetches the homepage and `/contact-us` (a 404 there is skipped: new builds may not have it) plus the page itself, for `An error occurred while rendering the macro`, and for `css push` waits up to 60 s for the public `<id>_default.css` to serve the new CSS (CloudFront caches it for 5 more minutes for visitors);
+- updates `snippets/.cms-map.json` as soon as the re-read matches, so a later check failing doesn't make the next push look like a remote change;
+- on failure prints `failed …` and exits 1. The line adds `(restore: npm run cms -- restore <id> --yes)` only when the CMS may have changed; a failure before the save says `nothing was published`, and CDN lag gets no restore hint. `restore` backs up what it replaces, so running it twice undoes the first restore; the domain node needs `--alias defaultSiteStylesheet` or `--alias pageHeadHtml`.
+
+Gotchas:
+
+- The domain node's stylesheets are **files**, not node fields: `GetById` returns `""` for them, and a save of the domain node rewrites them. The tool reads both first and refuses to save if it can't; never save a Website node any other way.
+- The CMS editor (TinyMCE) reformats markup it publishes: line breaks between tags go, `<img>` becomes `<img … />`. A file published by hand will show as differing from the repo copy; `pull` brings back what's really in the CMS.
+- New items (a new snippet or page) are created in the CMS by the user; then `pull` maps them.
+
 ## Fix Priority
 
 Try fixes in this order, and say in the final report which layer a fix landed in (and why, if it wasn't CSS):
 
 1. **CSS** in `styles/home.css` — the default. Follow **CSS Style Rules** below.
-2. **HTML** — when markup itself has to change (an element is missing, nested wrong, or needs a new attribute). Preview the change live with `dbg replace` / `dbg inner` (see below), confirm it looks right, then hand the user the final markup to paste into the CMS — this tool never edits the CMS itself.
+2. **HTML** — when markup itself has to change (an element is missing, nested wrong, or needs a new attribute). Preview the change live with `dbg replace` / `dbg inner` (see below), confirm it looks right, then publish it with `npm run cms -- push` after the user approves (see **CMS Sync**), or hand the user the final markup to paste in. Outside `npm run cms`, nothing edits the CMS.
 3. **JS** — last resort, only when CSS and HTML genuinely can't do it (e.g. a broken third-party script, a site bug that needs a workaround). Requires `"scripts": true` in `.cssinjector.json` (default `false`); files go in `scripts/`. Must be a guarded IIFE, idempotent (it runs at document-start **and** may re-run on hot reload), and must not assume jQuery or the DOM exist yet — `window.jQuery` is undefined at document-start even on jQuery-using sites.
 
 ## CSS Style Rules
@@ -194,6 +231,9 @@ Explain the findings (computed styles, bounding box, visibility, which rule wins
 ```
 src/
 ├── shared/
+│   ├── cdp.ts                 # Cdp: a minimal CDP client bound to ONE page's own websocket (never the
+│   │                          # browser-level websocket) — see Rules below. Used by css-injector and cms.
+│   │                          # pickSitePage() skips interactcp.com tabs so dbg/css never act on the CMS.
 │   └── image-files.ts         # listImageFiles(folder, extensions) — used by both image tools.
 └── tools/
     ├── css-injector/
@@ -204,8 +244,6 @@ src/
     │   ├── chrome.ts         # Finds and spawns the system Chrome with a dedicated --user-data-dir
     │   │                    # (required: Chrome 136+ ignores the debug port on the default profile),
     │   │                    # or reuses one already listening on the port.
-    │   ├── cdp.ts            # Cdp: a minimal CDP client bound to ONE page's own websocket (never the
-    │   │                    # browser-level websocket) — see Rules below.
     │   ├── injector.ts       # syncCss/syncJs (register + live-apply via Page.addScriptToEvaluateOnNewDocument
     │   │                    # and Runtime.evaluate), applyViewport, enableBasicAuth (Fetch-based).
     │   ├── page-runtime.ts   # The code that actually runs INSIDE the page: one <style> per local file,
@@ -224,9 +262,24 @@ src/
     ├── image-convert/
     │   ├── index.ts       # npm run img:png — args (util.parseArgs), per-file output, summary, exit code.
     │   └── convert.ts     # listSources / planConversions / convertOne (sharp). No console output.
-    └── image-compress/
-        ├── index.ts       # npm run img:compress — args, skip/--force, worker pool (≤ 4 at once), ordered output, summary.
-        └── compress.ts    # compressOne (copy or quality ladder → resize fallback), parseSize, formatBytes. No console output.
+    ├── image-compress/
+    │   ├── index.ts       # npm run img:compress — args, skip/--force, worker pool (≤ 4 at once), ordered output, summary.
+    │   └── compress.ts    # compressOne (copy or quality ladder → resize fallback), parseSize, formatBytes. No console output.
+    └── cms/
+        ├── index.ts       # npm run cms — commander: whoami, tree, pull, diff, push, restore, css, head.
+        ├── session.ts     # Finds or opens the CMS tab (PUT /json/new), page-level Cdp, waits for the /rebraco
+        │                  # iframe; iframeFetch() runs fetch inside it so requests carry the user's session.
+        ├── api.ts         # GetNodes / GetById (strips `)]}',`), CodeMirror GetFileContents (domain CSS files),
+        │                  # readField, saveField (replays the editor's PostSave; fills both stylesheets first).
+        ├── identity.ts    # Impersonated account (#ddlAsAccount) + domain matched to .cssinjector.json.
+        ├── map.ts         # normalize/fingerprint, snippets/.cms-map.json, file ↔ (id, alias), syncState.
+        ├── pull.ts        # collectItems (snippets walk, pages, domain CSS/head) and pull (write files + map).
+        ├── diff.ts        # Per-file state + a simple changed-lines diff.
+        ├── push.ts        # pushFiles / restore: lint, state check, backup, save, verify, map update.
+        ├── verify.ts      # Re-read, other-fields-unchanged, render check, public CSS, homepage <head>.
+        ├── lint.ts        # Pre-publish pitfalls (rotator assetId, block element in <a>), macro count.
+        ├── backup.ts      # debug/cms-backup/ (+ safety/) write/list.
+        └── output.ts      # .cssinjector.json read, `[cms] <status> <item>` lines, summary, exit code.
 ```
 
 ## Config
@@ -258,7 +311,8 @@ Config is loaded from `.cssinjector.json` in the project root (copy `.cssinjecto
 
 ## Rules for Working on This Tool
 
-- **Connect only through `Cdp.connectToSite()` (or an already-open `Cdp` session) — a single page's own websocket, never the browser-level websocket, and never `Target.*` calls.** This is the fix for a real bug: the old Puppeteer-based version connected at the browser level and auto-attached to every target, including an open DevTools window's own frontend (itself a CDP target) — and attaching to it made it render a second, nested DevTools inside itself. A page-level connection cannot see or touch the DevTools frontend at all, so that failure mode is structurally impossible here. Don't reintroduce a browser-level connection (Puppeteer or otherwise) to "fix" something — there's almost certainly a page-level way to do it.
+- **Writes to the CMS go only through `npm run cms` with `--yes`, after the user approves in the conversation** (constitution v1.3.0). No browser automation, `dbg eval` or ad-hoc script may save CMS content; without the tool, hand the markup to the user.
+- **Connect only through `Cdp.connectToSite()` (the `cms` tool: `Cdp.connect()` to its own CMS tab's page websocket) or an already-open `Cdp` session — a single page's own websocket, never the browser-level websocket, and never `Target.*` calls.** This is the fix for a real bug: the old Puppeteer-based version connected at the browser level and auto-attached to every target, including an open DevTools window's own frontend (itself a CDP target) — and attaching to it made it render a second, nested DevTools inside itself. A page-level connection cannot see or touch the DevTools frontend at all, so that failure mode is structurally impossible here. Don't reintroduce a browser-level connection (Puppeteer or otherwise) to "fix" something — there's almost certainly a page-level way to do it.
 - Any function passed to `cdp.evaluate(fn, ...args)` runs **inside the page**, serialized to a string. It must be entirely self-contained — no references to anything outside the function, only its own parameters.
 - CDP emulation (`Emulation.setDeviceMetricsOverride`, etc.) belongs to the connection that set it and disappears when that connection closes. A short-lived `dbg` command can't make a viewport change persist — that's why `bp`/`resize` write to the state file instead, and the injector's long-lived session applies it.
 - The TypeScript in `src/` runs directly on Node (no build step for `npm run dev`/`dbg`/`css`): relative imports use an explicit `.ts` extension, type-only imports use `import type`, and the syntax stays "erasable" (no `enum`, no `namespace`, no constructor parameter properties).
@@ -310,6 +364,17 @@ When the user gives an old-site page URL and asks to create or migrate that page
 ## Kenect Reviews (`/kenect-reviews`)
 
 When the user shares an old-site URL that has the Kenect reviews/testimonials carousel and wants it on the new site, follow the skill in [.claude/skills/kenect-reviews/SKILL.md](.claude/skills/kenect-reviews/SKILL.md). In short: `curl` the old page and copy the `data-publicId` from the `reviews_widget.min.js` script, then hand the user two pieces: a loader script for the page's **Page Footer Scripts** (Developer tab), which appends the Kenect script into `#reviews-widget`, and a `<div id="reviews-widget">` container for the page content. The CMS doesn't allow scripts inside content. Preview by inserting both live with `dbg eval`, and add only section spacing in `home.css`.
+
+## Start a Build (`/start-build`)
+
+When the user gives a Figma link or a mockup image for a dealer that's already set up and asks to start the build, follow the skill in [.claude/skills/start-build/SKILL.md](.claude/skills/start-build/SKILL.md). In short:
+
+1. `npm run cms -- whoami`, then `npm run cms -- pull`: the dealer's snippets, homepage, CSS and head HTML land in `snippets/` and `styles/home.css`. Commit.
+2. Read the mockup: Figma text styles and the Typography variables; never press Shift+D.
+3. Rewrite the snippets to match it.
+4. Publish with `npm run cms -- push <files>` (preview), and only after the user says yes, `--yes` (backup, publish, verify).
+5. Replace the obsolete homepage CSS with new sections at the end of `home.css`; publish it with `cms css push` (and the font `<link>` with `cms head push`), again only after a yes.
+6. Refine type and layout at 375–1600 px.
 
 ## List of Fixes Workflow
 
