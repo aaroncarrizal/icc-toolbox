@@ -144,6 +144,13 @@ Try fixes in this order, and say in the final report which layer a fix landed in
 7. **Prefer `display: flex`** for layout — over floats, `inline-block`, `table` or grid — unless a different layout is clearly better.
 8. **Use the existing brand color variables** instead of hardcoded hex values: `--primary-bg-color`, `--secondary-bg-color`, `--tertiary-bg-color`, `--accent-bg-color` and their matching `-text-color` / `-hover-color` variables, defined in `:root` at the top of `home.css`. Hardcode a color only when no variable matches.
 9. **No `text-decoration: underline` on link hover** unless the user asks for it. Every `a:hover` (and `a:focus`) rule uses `text-decoration: none`.
+10. **Write CSS a support person can troubleshoot.** Someone with basic CSS knowledge should be able to find a rule with DevTools, see what it does, and change it without breaking something else:
+    - **One selector per element, one declaration per line**, with plain properties (`margin-top: 20px`, not a `margin` shorthand that silently resets the other three sides).
+    - **No clever selectors.** Avoid `:has()`, `:not()` chains, `:nth-child()` math, sibling combinators (`+`, `~`) and attribute-substring matches (`[class*="..."]`) when a simple class or tag would do.
+    - **Avoid `!important`** unless `dbg why` shows the winning rule already uses it (e.g. bundled site CSS); then match it, don't stack more.
+    - **No magic numbers.** Avoid negative-margin nudges, `transform` offsets and `position: absolute` tricks to fix layout that flex/padding can fix normally.
+    - **If an element can't be reached with a short scoped selector (rule 6), add a class to the markup instead of writing a complex selector**, but only when it's genuinely needed. Name it after the section and what it is (`.home-hero-cta`, `.home-welcome-image`, not `.fix-1` or `.blue-box`), add it through the HTML layer (see **Fix Priority**: preview with `dbg replace`/`dbg inner`, publish with `npm run cms -- push` after approval), and mention the new class in the report.
+11. **Format CSS and HTML, both locally and on the CMS.** Before committing, run Prettier (the repo's `.prettierrc.json`: 4-space indent, closing tags on their own line) on every CSS/HTML file you changed, e.g. `npx prettier --write styles/home.css snippets/pages/about-us.html`. Then publish the **formatted** file with `npm run cms` (`push`, `css push`, `head push`, after the user approves), so the CMS holds the same readable copy as the repo. Markup handed to the user to paste is formatted the same way. Publishing by hand through the CMS editor (TinyMCE) strips line breaks between tags, which is one more reason to publish through `npm run cms`.
 
 ## Fast Fix Loop
 

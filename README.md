@@ -107,6 +107,8 @@ Team conventions (full list in [AGENTS.md → CSS Style Rules](AGENTS.md#css-sty
   ```
 - No other comments, no `@import`.
 - Scope selectors from the section: `.home-hero h2`, `#site-header .logo img`.
+- Keep it easy for support to troubleshoot: one declaration per line, no clever selectors (`:has()`, `:nth-child()` math, `[class*=]`), no `!important` unless the rule it overrides already has it, no negative-margin or `transform` nudges. If an element can't be targeted simply, add a descriptive class to the markup (`.home-hero-cta`) instead of writing a complex selector.
+- Format what you change before committing, `npx prettier --write styles/home.css snippets/pages/about-us.html`, and publish the formatted file with `npm run cms` so the CMS copy is readable too (editing by hand in the CMS editor strips the line breaks).
 - Prefer `display: flex`, use the brand color variables (`--primary-bg-color`, …) instead of hex values, and use `text-decoration: none` on link hover.
 
 If the injector terminal prints `WARNING home.css:42 invalid declaration "widht: 100px"`, Chrome dropped that line, so fix the typo.
