@@ -101,8 +101,16 @@ function tokenize(line: string): string[] {
   return out;
 }
 
+interface Clip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface ShotOptions {
-  clip?: { x: number; y: number; width: number; height: number };
+  /** Screenshot just this element (crop). Without it and without `full`: the current viewport. */
+  selector?: string;
   full?: boolean;
   png?: boolean;
   fullRes?: boolean;
@@ -110,35 +118,261 @@ interface ShotOptions {
   path?: string;
 }
 
-/** Screenshot a clip (or viewport/full page) — default JPEG q70, downscaled to <=1280px wide. */
-async function shoot(cdp: Cdp, opts: ShotOptions): Promise<string> {
-  const metrics = await cdp.send("Page.getLayoutMetrics");
-  let clip = opts.clip;
-  if (opts.full) {
-    clip = {
-      x: 0,
-      y: 0,
-      width: metrics.cssContentSize.width,
-      height: Math.min(metrics.cssContentSize.height, 16000),
-    };
-  } else if (!clip) {
-    const v = metrics.cssVisualViewport;
-    clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight };
+// --- Screenshot safety ----------------------------------------------------------
+//
+// Chrome draws no frames for a hidden tab (minimized window, or behind another
+// tab), so Page.captureScreenshot there waits forever. Worse: while a capture is
+// pending, Chrome has temporarily resized the tab's view to the clip, and if the
+// connection closes before the capture finishes (dbg killed by a timeout, Ctrl+C)
+// that size is never put back: the page stays stuck at e.g. 375x900 or 300x100.
+// With captureBeyondViewport (Chrome's own "resize to the content" mode) a capture
+// cut off mid-way also kills scrolling in that tab for good (wheel, keys, touch;
+// even after a reload or navigation) — and a tall capture is slow enough for an
+// outer timeout to hit it even on a visible tab. Only a new tab fixes that. So:
+//   1. never start a capture on a hidden tab (bring it to the front, or refuse);
+//   2. never use captureBeyondViewport: a clip that fits is scrolled into view; a
+//      taller one (or fullpage) gets a temporary device-metrics override of this
+//      session's own, which Chrome drops by itself when the connection closes;
+//   3. never close the connection while a capture is pending (settleCaptures).
+
+/** Each command gets this long before dbg gives up on it and cleans up (well under the 90-120 s of an outer `timeout`). */
+const COMMAND_TIMEOUT_MS = 60_000;
+/** A capture still running after this long gets the tab brought to the front again (it may have been minimized mid-capture). */
+const CAPTURE_NUDGE_MS = 5_000;
+const CAPTURE_TIMEOUT_MS = 20_000;
+
+const pendingCaptures = new Set<Promise<unknown>>();
+/** True while this process has a device-metrics override of its own set (withWidths, tall shots). */
+let emulationActive = false;
+/** The width override withWidths is holding right now, so a tall shot can put it back. */
+let widthOverride: { width: number; height: number; deviceScaleFactor: number; mobile: boolean } | null = null;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+class CommandTimeout extends Error {}
+
+async function isVisible(cdp: Cdp): Promise<boolean> {
+  return (await cdp.evaluate(() => document.visibilityState)) === "visible";
+}
+
+/** Brings the site tab to the front if it is hidden; throws (before any capture starts) if it stays hidden. */
+async function ensureVisible(cdp: Cdp): Promise<void> {
+  if (await isVisible(cdp)) return;
+  await cdp.send("Page.bringToFront");
+  for (let waited = 0; waited < 3000; waited += 100) {
+    await sleep(100);
+    if (await isVisible(cdp)) return;
   }
-  const scale = opts.fullRes ? 1 : Math.min(1, 1280 / clip.width);
-  const format = opts.png ? "png" : "jpeg";
-  const { data } = await cdp.send("Page.captureScreenshot", {
-    format,
-    ...(format === "jpeg" ? { quality: 70 } : {}),
-    clip: { ...clip, scale },
-    captureBeyondViewport: true,
+  throw new Error(
+    "The site tab is hidden (window minimized or behind another tab) and Page.bringToFront did not show it. " +
+      "Chrome draws nothing for a hidden tab, so no screenshot was started. Show the debug Chrome window and retry.",
+  );
+}
+
+/** Page.captureScreenshot, only on a visible tab, tracked so the process never disconnects mid-capture. */
+async function capture(cdp: Cdp, params: object): Promise<{ data: string }> {
+  await ensureVisible(cdp);
+  const job = cdp.send<{ data: string }>("Page.captureScreenshot", params);
+  const tracked = job.catch(() => {});
+  pendingCaptures.add(tracked);
+  void tracked.finally(() => pendingCaptures.delete(tracked));
+  const timer = (ms: number) => sleep(ms).then(() => "timeout" as const);
+  if ((await Promise.race([job, timer(CAPTURE_NUDGE_MS)])) !== "timeout") return job;
+  await cdp.send("Page.bringToFront").catch(() => {});
+  if ((await Promise.race([job, timer(CAPTURE_TIMEOUT_MS - CAPTURE_NUDGE_MS)])) !== "timeout") return job;
+  throw new Error(
+    `Page.captureScreenshot did not finish within ${CAPTURE_TIMEOUT_MS / 1000} s (is the debug Chrome window minimized?). ` +
+      "Show the window; dbg waits a few more seconds for the capture to finish before disconnecting.",
+  );
+}
+
+/**
+ * Before disconnecting: let any pending capture finish (bringing the tab to the
+ * front makes Chrome paint, which completes it). Returns false if one is still
+ * pending, i.e. the tab may be left at the capture's size.
+ */
+async function settleCaptures(cdp: Cdp): Promise<boolean> {
+  if (pendingCaptures.size === 0) return true;
+  await cdp.send("Page.bringToFront").catch(() => {});
+  const all = Promise.all([...pendingCaptures]).then(() => true);
+  return Promise.race([all, sleep(10_000).then(() => false)]);
+}
+
+/** Clears this process's own device-metrics override and has the injector re-apply the persisted viewport. */
+async function clearOwnEmulation(cdp: Cdp, config: Config): Promise<void> {
+  if (!emulationActive) return;
+  emulationActive = false;
+  await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+  await bumpState(config).catch(() => {});
+}
+
+interface PageSize {
+  innerWidth: number;
+  innerHeight: number;
+  outerWidth: number;
+  outerHeight: number;
+  visibility: string;
+  /** The page is bigger than its own window: a stale override or an aborted capture's size. Only meaningful with no emulated viewport. */
+  looksStuck: boolean;
+}
+
+async function pageSize(cdp: Cdp): Promise<PageSize> {
+  const s = await cdp.evaluate(() => ({
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    outerWidth: window.outerWidth,
+    outerHeight: window.outerHeight,
+    visibility: document.visibilityState as string,
+  }));
+  const looksStuck =
+    s.visibility === "visible" && s.outerWidth > 0 && (s.innerWidth > s.outerWidth || s.innerHeight > s.outerHeight);
+  return { ...s, looksStuck };
+}
+
+/** After a state-file write: wait for the injector to apply it, then say what size the page really is. */
+async function describePageSize(cdp: Cdp, expectWidth?: number): Promise<string> {
+  let size = await pageSize(cdp);
+  for (let waited = 0; waited < 2000; waited += 100) {
+    await sleep(100);
+    size = await pageSize(cdp);
+    if (expectWidth === undefined ? waited >= 500 : size.innerWidth === expectWidth) break;
+  }
+  let note = `; page is now ${size.innerWidth}x${size.innerHeight}`;
+  if (expectWidth !== undefined && size.innerWidth !== expectWidth) note += " (not applied yet: is npm run dev running?)";
+  if (expectWidth === undefined && size.looksStuck) note += " — larger than its window, looks stuck: run `npm run dbg -- unfreeze`";
+  return note;
+}
+
+/** Does a mouse wheel scroll the page? null when it can't be tested (hidden tab, nothing to scroll). */
+async function wheelScrolls(cdp: Cdp): Promise<boolean | null> {
+  const before = await cdp.evaluate(() => ({
+    y: window.scrollY,
+    x: window.scrollX,
+    room: document.documentElement.scrollHeight - window.innerHeight,
+    visible: document.visibilityState === "visible",
+    w: window.innerWidth,
+    h: window.innerHeight,
+  }));
+  if (!before.visible || before.room < 50) return null;
+  await cdp.evaluate(() => window.scrollTo(0, 0));
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: Math.floor(before.w / 2),
+    y: Math.floor(before.h / 2),
+    deltaX: 0,
+    deltaY: 200,
   });
-  const path = opts.path
-    ? resolve(opts.path)
-    : resolve(DEBUG_DIR, `${opts.name}-${Date.now()}.${format === "png" ? "png" : "jpg"}`);
-  await ensureParentDir(path);
-  await writeFile(path, Buffer.from(data, "base64"));
-  return path;
+  await sleep(500);
+  const moved = (await cdp.evaluate(() => window.scrollY)) > 0;
+  await cdp.evaluate((x: number, y: number) => window.scrollTo(x, y), before.x, before.y);
+  return moved;
+}
+
+/** Where an element is, in page coordinates (what Page.captureScreenshot's clip expects). */
+async function elementClip(cdp: Cdp, selector: string): Promise<Clip> {
+  const clip = await cdp.evaluate((sel: string) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height };
+  }, selector);
+  if (!clip) throw new Error(`No element found for: ${selector}`);
+  if (clip.width <= 0 || clip.height <= 0) throw new Error(`Element has no size (hidden?): ${selector}`);
+  return clip;
+}
+
+/** Screenshot a clip (or viewport/full page) — default JPEG q70, downscaled to <=1280px wide. */
+async function shoot(ctx: Ctx, opts: ShotOptions): Promise<string> {
+  const { cdp, config } = ctx;
+  await ensureVisible(cdp);
+  const page = await cdp.evaluate(() => ({
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    contentHeight: document.documentElement.scrollHeight,
+  }));
+  const metrics = await cdp.send("Page.getLayoutMetrics");
+  const vv = metrics.cssVisualViewport;
+
+  let clip: Clip;
+  let tallHeight = 0;
+  if (opts.full) {
+    tallHeight = Math.min(Math.ceil(Math.max(page.contentHeight, page.innerHeight)), 16000);
+  } else if (opts.selector) {
+    clip = await elementClip(cdp, opts.selector);
+    if (clip.height > vv.clientHeight) tallHeight = Math.min(Math.ceil(clip.y + clip.height), 16000);
+  }
+
+  let scrolled = false;
+  try {
+    if (tallHeight > page.innerHeight) {
+      // Grow the viewport to the shot's height with this session's own override.
+      const persisted = (await readState(config)).viewport;
+      const base = widthOverride ?? (persisted ? { ...persisted, deviceScaleFactor: 1 } : null);
+      emulationActive = true;
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: base?.width ?? page.innerWidth,
+        height: tallHeight,
+        deviceScaleFactor: base?.deviceScaleFactor ?? 0,
+        mobile: base?.mobile ?? false,
+      });
+      await sleep(300);
+    } else if (opts.selector) {
+      // It fits: scroll it into the middle of the viewport so a plain capture sees it.
+      const c = await elementClip(cdp, opts.selector);
+      const inView =
+        c.x >= vv.pageX && c.x + c.width <= vv.pageX + vv.clientWidth &&
+        c.y >= vv.pageY && c.y + c.height <= vv.pageY + vv.clientHeight;
+      if (!inView) {
+        await cdp.evaluate(
+          (x: number, y: number) => window.scrollTo(x, y),
+          page.scrollX,
+          Math.max(0, c.y - (vv.clientHeight - c.height) / 2),
+        );
+        scrolled = true;
+        await sleep(150);
+      }
+    }
+
+    // Measure again: the override or the scroll may have moved things.
+    if (opts.full) {
+      const h = await cdp.evaluate(() => document.documentElement.scrollHeight);
+      clip = { x: 0, y: 0, width: (await cdp.evaluate(() => document.documentElement.clientWidth)), height: Math.min(h, 16000) };
+    } else if (opts.selector) {
+      clip = await elementClip(cdp, opts.selector);
+    } else {
+      const v = (await cdp.send("Page.getLayoutMetrics")).cssVisualViewport;
+      clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight };
+    }
+
+    // clip is in CSS px, the image in device px: on a 150% display, 1280 CSS px is 1920 image px.
+    const dpr = await cdp.evaluate(() => window.devicePixelRatio);
+    const scale = opts.fullRes ? 1 : Math.min(1, 1280 / (clip!.width * dpr));
+    const format = opts.png ? "png" : "jpeg";
+    const { data } = await capture(cdp, {
+      format,
+      ...(format === "jpeg" ? { quality: 70 } : {}),
+      clip: { ...clip!, scale },
+    });
+    const path = opts.path
+      ? resolve(opts.path)
+      : resolve(DEBUG_DIR, `${opts.name}-${Date.now()}.${format === "png" ? "png" : "jpg"}`);
+    await ensureParentDir(path);
+    await writeFile(path, Buffer.from(data, "base64"));
+    return path;
+  } finally {
+    if (tallHeight > page.innerHeight) {
+      await settleCaptures(cdp);
+      if (widthOverride) await cdp.send("Emulation.setDeviceMetricsOverride", widthOverride).catch(() => {});
+      else await clearOwnEmulation(cdp, config);
+    }
+    if (scrolled || tallHeight > page.innerHeight) {
+      await cdp
+        .evaluate((x: number, y: number) => window.scrollTo(x, y), page.scrollX, page.scrollY)
+        .catch(() => {});
+    }
+  }
 }
 
 /**
@@ -146,7 +380,7 @@ async function shoot(cdp: Cdp, opts: ShotOptions): Promise<string> {
  * restore the injector's persisted viewport (bumpState re-applies state.viewport
  * — CDP emulation belongs to the connection that set it, and this short-lived
  * dbg process is about to disconnect, so the long-lived injector session must
- * hold whatever viewport should persist).
+ * hold whatever viewport should persist). The clear runs even when fn throws.
  */
 async function withWidths<T>(
   cdp: Cdp,
@@ -155,18 +389,20 @@ async function withWidths<T>(
   fn: (width: number) => Promise<T>,
 ): Promise<T[]> {
   const out: T[] = [];
-  for (const width of widths) {
-    await cdp.send("Emulation.setDeviceMetricsOverride", {
-      width,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: width < 768,
-    });
-    await new Promise((r) => setTimeout(r, 300));
-    out.push(await fn(width));
+  try {
+    for (const width of widths) {
+      emulationActive = true;
+      widthOverride = { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 };
+      await cdp.send("Emulation.setDeviceMetricsOverride", widthOverride);
+      await sleep(300);
+      out.push(await fn(width));
+    }
+  } finally {
+    // A capture must finish before the override goes, or Chrome restores the wrong size.
+    widthOverride = null;
+    await settleCaptures(cdp);
+    await clearOwnEmulation(cdp, config);
   }
-  await cdp.send("Emulation.clearDeviceMetricsOverride");
-  await bumpState(config);
   return out;
 }
 
@@ -252,10 +488,10 @@ const COMMANDS: Record<string, CommandSpec> = {
       if (at) {
         const widths = at.split(",").map(Number).filter((n) => n > 0);
         return withWidths(ctx.cdp, ctx.config, widths, (width) =>
-          shoot(ctx.cdp, { png, fullRes, name: `screenshot-${width}` }),
+          shoot(ctx, { png, fullRes, name: `screenshot-${width}` }),
         );
       }
-      return shoot(ctx.cdp, { png, fullRes, name: "screenshot", path: args[0] });
+      return shoot(ctx, { png, fullRes, name: "screenshot", path: args[0] });
     },
   },
 
@@ -264,7 +500,7 @@ const COMMANDS: Record<string, CommandSpec> = {
     run: async (ctx, args) => {
       const png = extractBoolFlag(args, "--png");
       const fullRes = extractBoolFlag(args, "--full-res");
-      return shoot(ctx.cdp, { full: true, png, fullRes, name: "fullpage", path: args[0] });
+      return shoot(ctx, { full: true, png, fullRes, name: "fullpage", path: args[0] });
     },
   },
 
@@ -278,25 +514,13 @@ const COMMANDS: Record<string, CommandSpec> = {
       const path = args[1];
       if (!selector) throw new Error("Usage: crop <selector> [path]");
 
-      const getClip = () =>
-        ctx.cdp.evaluate((sel: string) => {
-          const el = document.querySelector(sel);
-          if (!el) return null;
-          const r = el.getBoundingClientRect();
-          return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height };
-        }, selector);
-
       if (at) {
         const widths = at.split(",").map(Number).filter((n) => n > 0);
-        return withWidths(ctx.cdp, ctx.config, widths, async (width) => {
-          const clip = await getClip();
-          if (!clip) throw new Error(`No element found for: ${selector}`);
-          return shoot(ctx.cdp, { clip, png, fullRes, name: `crop-${width}` });
-        });
+        return withWidths(ctx.cdp, ctx.config, widths, (width) =>
+          shoot(ctx, { selector, png, fullRes, name: `crop-${width}` }),
+        );
       }
-      const clip = await getClip();
-      if (!clip) throw new Error(`No element found for: ${selector}`);
-      return shoot(ctx.cdp, { clip, png, fullRes, name: "crop", path });
+      return shoot(ctx, { selector, png, fullRes, name: "crop", path });
     },
   },
 
@@ -322,7 +546,7 @@ const COMMANDS: Record<string, CommandSpec> = {
         OUTLINE_ID,
         selector ?? null,
       );
-      const path = await shoot(ctx.cdp, { name: "outline" });
+      const path = await shoot(ctx, { name: "outline" });
       return { count, path };
     },
   },
@@ -717,7 +941,8 @@ const COMMANDS: Record<string, CommandSpec> = {
       if (name === "reset") {
         state.viewport = null;
         await writeState(state);
-        return "viewport -> reset (real window size)";
+        await ctx.cdp.send("Emulation.clearDeviceMetricsOverride");
+        return `viewport -> reset (real window size)${await describePageSize(ctx.cdp)}`;
       }
       const key = name.toLowerCase().replace(/^bp-/, "");
       const width = BOOTSTRAP_BREAKPOINTS[key];
@@ -728,7 +953,7 @@ const COMMANDS: Record<string, CommandSpec> = {
       const mobile = width < 768;
       state.viewport = { width, height, mobile };
       await writeState(state);
-      return `viewport -> ${width}x${height}${mobile ? " (mobile)" : ""}`;
+      return `viewport -> ${width}x${height}${mobile ? " (mobile)" : ""}${await describePageSize(ctx.cdp, width)}`;
     },
   },
 
@@ -742,7 +967,54 @@ const COMMANDS: Record<string, CommandSpec> = {
       const state = await readState(ctx.config);
       state.viewport = { width, height, mobile };
       await writeState(state);
-      return `viewport -> ${width}x${height}${mobile ? " (mobile)" : ""}`;
+      return `viewport -> ${width}x${height}${mobile ? " (mobile)" : ""}${await describePageSize(ctx.cdp, width)}`;
+    },
+  },
+
+  unfreeze: {
+    usage: "unfreeze   (recover a tab stuck at a wrong size or that won't scroll)",
+    run: async (ctx) => {
+      const cdp = ctx.cdp;
+      await cdp.send("Page.bringToFront");
+      for (let waited = 0; waited < 3000 && !(await isVisible(cdp)); waited += 100) await sleep(100);
+      await cdp.send("Emulation.clearDeviceMetricsOverride");
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      // A screenshot cut off mid-way leaves the tab's view at the capture's size, and only a
+      // real window resize resets that: nudge the window and put it back. Browser.* over this
+      // page's own websocket (not the browser websocket, no Target.*).
+      let windowNudged = false;
+      try {
+        const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
+        if (bounds.windowState === "normal") {
+          await cdp.send("Browser.setWindowBounds", { windowId, bounds: { width: bounds.width - 1 } });
+          await sleep(300);
+          await cdp.send("Browser.setWindowBounds", { windowId, bounds: { width: bounds.width } });
+        } else {
+          await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+          await sleep(300);
+          if (bounds.windowState !== "minimized") {
+            await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: bounds.windowState } });
+          }
+        }
+        windowNudged = true;
+      } catch {
+        // headless or a Chrome that refuses: the emulation reset above still ran
+      }
+      await bumpState(ctx.config);
+      await sleep(700);
+      const page = await pageSize(cdp);
+      const scrolls = await wheelScrolls(cdp);
+      const state = await readState(ctx.config);
+      const hints: string[] = [];
+      if (state.viewport) page.looksStuck = false;
+      if (page.looksStuck) hints.push("The page is still larger than its window. Resize the debug Chrome window by hand.");
+      if (scrolls === false) {
+        hints.push(
+          "Scrolling is still dead in this tab (an aborted full-page screenshot can do that, and no reset reaches it). " +
+            "Close the tab and restart npm run dev to get a fresh one.",
+        );
+      }
+      return { ...page, scrolls, windowNudged, stateViewport: state.viewport, hints };
     },
   },
 
@@ -1020,10 +1292,12 @@ const COMMANDS: Record<string, CommandSpec> = {
           continue;
         }
         try {
-          const result = await spec.run(ctx, tokens.slice(1));
+          const result = await runWithTimeout(spec, ctx, tokens.slice(1));
           console.log(JSON.stringify({ cmd: line, result }));
         } catch (err) {
           console.log(JSON.stringify({ cmd: line, error: (err as Error).message }));
+          // The timed-out command may still be running; don't start the next one on top of it.
+          if (err instanceof CommandTimeout) throw new CommandTimeout(`batch stopped at: ${line}`);
         }
       }
       return undefined;
@@ -1060,8 +1334,36 @@ async function main() {
 
   const config = await loadConfig();
   const cdp = await Cdp.connectToSite(config.url);
+
+  let closing: Promise<void> | null = null;
+  const shutdown = () =>
+    (closing ??= (async () => {
+      const settled = await settleCaptures(cdp);
+      await clearOwnEmulation(cdp, config);
+      if (!settled) {
+        console.error(
+          "[dbg] WARNING a screenshot was still pending in Chrome when dbg disconnected; the tab may be stuck " +
+            "at the wrong size or stop scrolling. Run `npm run dbg -- unfreeze`.",
+        );
+      }
+      cdp.close();
+    })());
+
+  // Ctrl+C / a polite kill: finish or release what this process holds in the tab before leaving.
+  // (A hard kill, e.g. TerminateProcess on Windows, can't be caught: hence the timeouts above.)
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
+    process.on(signal, () => {
+      if (closing) process.exit(130);
+      console.error(`[dbg] ${signal}: cleaning up before exit`);
+      void shutdown().finally(() => process.exit(130));
+    });
+  }
+
+  let timedOut = false;
   try {
-    const result = await spec.run({ cdp, config }, args.slice(1));
+    // batch applies the timeout to each of its lines instead of to the whole run.
+    const result =
+      command === "batch" ? await spec.run({ cdp, config }, args.slice(1)) : await runWithTimeout(spec, { cdp, config }, args.slice(1));
     if (command === "batch") {
       // batch prints one JSON line per sub-command itself, as they complete.
     } else if (typeof result === "string") {
@@ -1070,10 +1372,28 @@ async function main() {
       console.log(JSON.stringify(result, null, pretty ? 2 : undefined));
     }
   } catch (err) {
+    timedOut = err instanceof CommandTimeout;
     console.error(`[dbg] ${(err as Error).message}`);
     process.exitCode = 1;
   } finally {
-    cdp.close();
+    await shutdown();
+  }
+  // A timed-out command may still have timers or CDP calls in flight; don't wait for them.
+  if (timedOut) process.exit(1);
+}
+
+async function runWithTimeout(spec: CommandSpec, ctx: Ctx, args: string[]): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new CommandTimeout(`timed out after ${COMMAND_TIMEOUT_MS / 1000} s: ${spec.usage.split(" ")[0]}`)),
+      COMMAND_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([spec.run(ctx, args), limit]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

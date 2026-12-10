@@ -251,8 +251,13 @@ HTML previews only change the open tab. Once it looks right, put the markup in t
 | `outline [selector\|reset]` | Red outline on matching elements (or all elements) + a screenshot |
 | `bp <xs\|sm\|md\|lg\|xl\|xxl\|reset> [height]` | Emulate a Bootstrap breakpoint width (xs=375 … xxl=1400). It stays on while you browse, until `bp reset`. |
 | `resize <width> [height]` | Emulate any width |
+| `unfreeze` | Recover a tab stuck at the wrong size or that won't scroll: clears emulation, nudges the window size, re-applies `bp`, then reports the real size and whether the wheel scrolls |
+
+`bp`, `resize` and `bp reset` print the size the page really ends up at (`page is now 1280x585`).
 
 Screenshots go to `./debug/` (git-ignored) as JPEG, max 1280 px wide. Add `--png` for lossless, `--full-res` for full size, `--at 375,768,1200` for one image per width.
+
+Chrome can't screenshot a hidden tab, so a screenshot first brings the debug tab to the front if its window is minimized or behind another tab (it may take focus for a moment). If the tab still can't be shown, the command fails at once with a message instead of hanging. Each `dbg` command (each line of a `batch`) stops after 60 s, and dbg always lets a screenshot finish before it disconnects. Ctrl+C cleans up too. Don't wrap dbg in a shorter `timeout`: a screenshot killed mid-way can leave the tab stuck (see [Troubleshooting](#troubleshooting)).
 
 **Several commands at once:** `batch` runs one command per line over a single connection and prints one JSON line per command.
 
@@ -440,6 +445,7 @@ Reusable markup lives in `snippets/` (`snippets/pages/base.html` for migrated pa
 | A change doesn't apply | Check the injector terminal for `WARNING ... invalid declaration`. Then run `npm run dbg -- why "<selector>" <property>` to see which rule beats yours and from where. |
 | Something unrelated on the page broke | `npm run dbg -- errors`. On jQuery 1.8 sites, one failing script can silently stop carousels/tabs elsewhere. |
 | The page looks like a phone even though the window is wide | A breakpoint emulation is still on: `npm run dbg -- bp reset`. |
+| The page won't scroll, or stays at a wrong size after `bp reset` | A screenshot was cut off mid-way (dbg killed). Run `npm run dbg -- unfreeze`. If it reports `"scrolls": false`, that tab can't be repaired: close it and restart `npm run dev`. |
 | Some of the site's CSS seems missing | Check `npm run css -- list` for stylesheets switched off. `npm run css -- reset` restores the config defaults. |
 | `npm warn install-scripts ... esbuild` on `npm install` | Harmless (see [Install](#install)). |
 | `[cms] error not signed in` | Your CMS sign-in expired. Sign in again in the CMS tab of the injector's Chrome. |
@@ -453,6 +459,7 @@ The injector reuses whatever Chrome is already listening on port 9222. If that C
 
 - `npm run <tool> -- <args>` works the same in PowerShell, Git Bash and cmd.
 - The `<<'EOF'` heredoc in the `batch` examples (and in [AGENTS.md](AGENTS.md)) is Bash syntax. In PowerShell, pipe a here-string instead, or use `batch @file` (see [Debug CLI](#debug-cli-npm-run-dbg)).
+- Killing `npm run …` (Ctrl+C in some terminals, `timeout`, closing the window) may leave its `node` child running. If a command seems stuck, check Task Manager for a leftover `node.exe`.
 - Quote paths with spaces: `npm run img:png -- "C:/Users/me/Downloads/new photos"`.
 
 ---

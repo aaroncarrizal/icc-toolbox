@@ -212,11 +212,20 @@ Connects directly to the site tab's own page websocket — see **Rules for worki
 | `replace <selector> <html\|@file>` | Preview an HTML change (replaces outerHTML; backs up the original) |
 | `inner <selector> <html\|@file>` | Same, but replaces only innerHTML |
 | `restore [selector]` | Undo `replace`/`inner` (all of them, or just one selector) |
-| `bp <xs\|sm\|md\|lg\|xl\|xxl\|reset> [height]` / `resize <width> [height]` | Set (or clear) the emulated viewport — persists across navigations until `bp reset`, because it's stored in the state file and applied by the injector's own session |
+| `bp <xs\|sm\|md\|lg\|xl\|xxl\|reset> [height]` / `resize <width> [height]` | Set (or clear) the emulated viewport — persists across navigations until `bp reset`, because it's stored in the state file and applied by the injector's own session. Prints the size the page really ends up at. |
+| `unfreeze` | Recover a tab stuck at a wrong size or that won't scroll: brings it to the front, clears emulation, nudges the window size, bumps the state file, reports `innerWidth/innerHeight`, `scrolls` (wheel test) and hints |
 | `errors [--clear]` | Console errors/warnings, uncaught exceptions and failed/4xx+ network requests since the last navigation |
 | `batch [@file]` | Run several of the above over one connection (or pipe them via stdin), one JSON line per command |
 
 Screenshots (`screenshot`/`fullpage`/`crop`/`outline`) save to `./debug/` as JPEG, quality 70, downscaled to at most 1280px wide by default — pass `--png` for lossless or `--full-res` to skip the downscale, and `--at 375,768,1200` to capture one image per width in a single call.
+
+**Screenshots and a frozen tab.** Chrome draws no frames for a hidden tab (minimized window, or behind another tab), so a capture there waits forever. If the connection then closes mid-capture (dbg killed by a `timeout`), Chrome never puts the tab's size back: it stays at the clip's size, and after a `captureBeyondViewport` capture it also never scrolls again (wheel, keys and touch, even after a reload; only a new tab fixes it). A tall `captureBeyondViewport` capture is slow enough to be killed mid-way even on a visible tab. So dbg:
+- brings a hidden tab to the front before capturing (`Page.bringToFront`), and fails fast with a message if it stays hidden;
+- never uses `captureBeyondViewport`: a clip that fits is scrolled into view, and a taller one or `fullpage` uses dbg's own temporary `Emulation.setDeviceMetricsOverride`, which Chrome drops by itself if the process dies;
+- waits for a pending capture before disconnecting, clears its own emulation in `finally`, and also cleans up on Ctrl+C/SIGTERM;
+- stops each command (each `batch` line) after 60 s, so an outer `timeout` never has to kill it. Don't wrap dbg in a `timeout` shorter than about 90 s. On Windows, killing `npm run …` may leave the `node` child running.
+
+If a tab is frozen anyway, run `npm run dbg -- unfreeze`. If it reports `"scrolls": false`, close the tab and restart `npm run dev`.
 
 ## Auto-Debug Workflow
 
@@ -321,6 +330,7 @@ Config is loaded from `.cssinjector.json` in the project root (copy `.cssinjecto
 - **Writes to the CMS go only through `npm run cms` with `--yes`, after the user approves in the conversation** (constitution v1.3.0). No browser automation, `dbg eval` or ad-hoc script may save CMS content; without the tool, hand the markup to the user.
 - **Connect only through `Cdp.connectToSite()` (the `cms` tool: `Cdp.connect()` to its own CMS tab's page websocket) or an already-open `Cdp` session — a single page's own websocket, never the browser-level websocket, and never `Target.*` calls.** This is the fix for a real bug: the old Puppeteer-based version connected at the browser level and auto-attached to every target, including an open DevTools window's own frontend (itself a CDP target) — and attaching to it made it render a second, nested DevTools inside itself. A page-level connection cannot see or touch the DevTools frontend at all, so that failure mode is structurally impossible here. Don't reintroduce a browser-level connection (Puppeteer or otherwise) to "fix" something — there's almost certainly a page-level way to do it.
 - Any function passed to `cdp.evaluate(fn, ...args)` runs **inside the page**, serialized to a string. It must be entirely self-contained — no references to anything outside the function, only its own parameters.
+- Never pass `captureBeyondViewport` to `Page.captureScreenshot`, and never let a dbg process disconnect while a capture is pending (see **Screenshots and a frozen tab**). `dbg unfreeze` is the one place that uses `Browser.getWindowForTarget`/`Browser.setWindowBounds`, sent over the page's own websocket (still no browser websocket, no `Target.*`), because only a real window resize resets a size left by an aborted capture.
 - CDP emulation (`Emulation.setDeviceMetricsOverride`, etc.) belongs to the connection that set it and disappears when that connection closes. A short-lived `dbg` command can't make a viewport change persist — that's why `bp`/`resize` write to the state file instead, and the injector's long-lived session applies it.
 - The TypeScript in `src/` runs directly on Node (no build step for `npm run dev`/`dbg`/`css`): relative imports use an explicit `.ts` extension, type-only imports use `import type`, and the syntax stays "erasable" (no `enum`, no `namespace`, no constructor parameter properties).
 
